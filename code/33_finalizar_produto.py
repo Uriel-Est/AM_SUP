@@ -4,7 +4,7 @@ from pathlib import Path
 import json, hashlib, math, re, shutil, time, sys
 import polars as pl
 
-VERSAO = "33_v3"
+VERSAO = "33_v4"
 REPORTS = Path.home() / "reports"
 SILVER = Path.home() / "data/silver/fluxo_educacao_superior"
 # Ajuste somente se o repositório estiver em outro local.
@@ -87,6 +87,7 @@ def dictionaries(cat,year,rows,idx):
     log(f"{year}: IES sem nome {len(missing_i)}; cursos sem nome {len(missing_c)}; conflitos históricos {a}/{b}")
     categories={**DIC,"CO_CINE_AREA_GERAL":areas,"CO_CINE_ROTULO":cine}
     unknown={c:sorted({code(r[idx[c]]) for r in rows if r[idx[c]] is not None}-set(m)) for c,m in categories.items()}
+    log(f"{year}: classificações CINE detalhadas sem rótulo: {len(unknown['CO_CINE_ROTULO'])}")
     return {"ies":{k:ies[k] for k in used_i if k in ies},"cursos":{k:cursos[k] for k in used_c if k in cursos},"categorias":categories}, {"ies_sem_nome":len(missing_i),"cursos_sem_nome":len(missing_c),"conflitos":[a,b,c,d],"categorias_desconhecidas":unknown}
 def metrics(rows,idx):
     y=[r[idx["TADA_FUTURA"]] for r in rows]; p=[r[idx["tada_prevista"]] for r in rows]
@@ -102,6 +103,7 @@ def prepare(year,meta,cat,stage,prod):
     exposed=obj["linhas"]; check(len(exposed)==info["n_elegiveis"],"Total exposto divergente")
     keep=[c for c in cols if c not in SHAP]
     idx={c:i for i,c in enumerate(keep)}
+    check(set(KEYS+DIMS+["QT_INGRESSANTE","QT_PERMANENCIA","tada_prevista","desistentes_previstos","risco_previsto"]).issubset(idx),"Colunas de comparação ausentes")
     rows=[[r[old[c]] for c in keep] for r in exposed]
     check(all(r[idx["QT_PERMANENCIA"]]>0 for r in rows),"Exposto inválido")
     out=stage/"data"/str(year)
@@ -122,6 +124,7 @@ def prepare(year,meta,cat,stage,prod):
     for r in zrows:
         check(r[idx["tada_prevista"]]==0 and r[idx["desistentes_previstos"]]==0,"Zero estrutural inválido")
     allrows=rows+zrows
+    check(all(r[idx["QT_INGRESSANTE"]] is not None and r[idx["QT_INGRESSANTE"]]>0 and 0<=r[idx["QT_PERMANENCIA"]]<=r[idx["QT_INGRESSANTE"]] for r in allrows),"Denominadores inválidos para agregação")
     check(len(allrows)==info["n_total"],"Total divergente")
     check(len({key(r,idx) for r in allrows})==len(allrows),"Chaves duplicadas")
     extra=sum(r[idx["idade_alvo"]]>9 for r in rows)
@@ -177,6 +180,21 @@ def main():
     for f in stage.rglob("*"):
         if f.is_file(): check(f.stat().st_size<90*1024**2,"Arquivo web demasiado grande: "+str(f))
     docs=REPO/"docs"; backup=out/"docs_anterior"
+    # Preservar documentação científica e configuração do Pages já existentes.
+    # Não copiar dados, figuras nem a interface antiga.
+    preserved=[]
+    if docs.is_dir():
+        for f in docs.rglob("*"):
+            rel=f.relative_to(docs)
+            if rel.parts[0] in {"data","figuras","css","js"}:
+                continue
+            if f.is_file() and (f.suffix.lower() in {".md",".pdf",".txt"} or rel.as_posix()=="CNAME"):
+                target=stage/rel
+                if not target.exists():
+                    target.parent.mkdir(parents=True,exist_ok=True)
+                    shutil.copy2(f,target)
+                    preserved.append(rel.as_posix())
+    log("Documentos/configuração preservados: "+", ".join(preserved))
     # Publicação local só depois de passar todas as auditorias.
     if backup.exists(): shutil.rmtree(backup)
     if docs.exists(): shutil.move(str(docs),str(backup))
@@ -184,7 +202,7 @@ def main():
     except Exception:
         if backup.exists() and not docs.exists(): shutil.move(str(backup),str(docs))
         raise
-    summary={"status":"CONCLUIDO","versao":VERSAO,"bases":audits,"features_traduzidas":len(meta["features"]),"novos_treinamentos":0,"novos_calculos_shap":0,"validacao_navegador":"PENDENTE","tempo_segundos":time.perf_counter()-start}
+    summary={"status":"CONCLUIDO","versao":VERSAO,"bases":audits,"features_traduzidas":len(meta["features"]),"novos_treinamentos":0,"novos_calculos_shap":0,"documentos_preservados":preserved,"validacao_navegador":"PENDENTE","tempo_segundos":time.perf_counter()-start}
     write(out/"33_resumo_produto.json",summary)
     log(json.dumps(summary,ensure_ascii=False,indent=2)); log("33 CONCLUÍDO — http://localhost:8000")
 if __name__=="__main__":
