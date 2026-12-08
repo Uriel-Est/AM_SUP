@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import gc
 import json
 import logging
 import sys
@@ -20,33 +19,27 @@ matplotlib.use("Agg")
 import matplotlib.pyplot as plt
 import matplotlib.ticker as mticker
 
-from matplotlib.lines import Line2D
-from matplotlib.patches import Patch
-
 
 # ============================================================
 # 00 — CONFIGURACOES
 # ============================================================
 
-VERSAO = "31_v1"
+VERSAO = "31_v3"
 
 GOLD_DIR = None
 REPORTS_DIR = None
 
 ANO_RETROSPECTIVO = 2024
+
 ANOS_VALIDACAO = [2020, 2021, 2022, 2023]
+
+MODELO_PRINCIPAL = "catboost"
 
 DPI = 300
 
-SALVAR_PDF = True
-SALVAR_PNG = True
-
-GERAR_COM_TITULO = True
-GERAR_SEM_TITULO = True
-
 MIN_GRUPO = 30
 
-MODELO_PRINCIPAL = "catboost"
+TOL_TAXAS = 0.021
 
 KEYS = [
     "CO_IES",
@@ -58,7 +51,15 @@ KEYS = [
 TARGET_TADA = "TADA_FUTURA"
 TARGET_D = "QT_DESISTENCIA_FUTURO"
 
-TARGET_Q = "RISCO_DESISTENCIA_FUTURO"
+MODELOS = [
+    "baseline",
+    "ridge",
+    "binomial",
+    "h4",
+    "h5",
+    "arvore",
+    "catboost",
+]
 
 NOMES_MODELOS = {
     "baseline": "Baseline histórico",
@@ -70,15 +71,37 @@ NOMES_MODELOS = {
     "catboost": "CatBoost",
 }
 
-ORDEM_MODELOS = [
-    "baseline",
-    "ridge",
-    "binomial",
-    "h4",
-    "h5",
-    "arvore",
-    "catboost",
+CRITERIOS = [
+    "tada",
+    "risco",
+    "contagem",
 ]
+
+NOMES_CRITERIOS = {
+    "tada": "Taxa anual",
+    "risco": "Risco condicional",
+    "contagem": "Quantidade esperada",
+}
+
+CAPACIDADES = [
+    0.01,
+    0.05,
+    0.10,
+    0.20,
+]
+
+ORDEM_PORTES = [
+    "1-10",
+    "11-30",
+    "31-100",
+    "101-300",
+    "301+",
+]
+
+
+# ============================================================
+# 01 — IDENTIDADE VISUAL
+# ============================================================
 
 NAVY = "#19364A"
 TEAL = "#146D73"
@@ -111,12 +134,6 @@ CORES_CRITERIOS = {
     "contagem": TEAL,
 }
 
-NOMES_CRITERIOS = {
-    "tada": "Taxa anual",
-    "risco": "Risco condicional",
-    "contagem": "Quantidade esperada",
-}
-
 REGIOES = {
     1: "Norte",
     2: "Nordeste",
@@ -130,16 +147,19 @@ MODALIDADES = {
     2: "A distância",
 }
 
-CATEGORIAS_ADMINISTRATIVAS = {
+# Conferir estes rotulos com o dicionario
+# especifico dos indicadores do INEP.
+#
+# Codigos desconhecidos permanecem explicitos.
+# Nenhuma categoria e descartada.
+
+CATEGORIAS = {
     1: "Pública federal",
     2: "Pública estadual",
     3: "Pública municipal",
     4: "Privada com fins lucrativos",
     5: "Privada sem fins lucrativos",
-    6: "Privada — particular",
     7: "Especial",
-    8: "Privada — comunitária",
-    9: "Privada — confessional",
 }
 
 AREAS_CINE = {
@@ -156,81 +176,19 @@ AREAS_CINE = {
     10: "Serviços",
 }
 
-FONTE_INEP = (
-    "Fonte: elaboração própria com base nos "
-    "Indicadores de Trajetória da Educação Superior/INEP."
-)
-
-FONTE_MODELOS = (
-    "Fonte: elaboração própria. "
-    "Resultados consolidados pelo script 30."
-)
-
 
 # ============================================================
-# 01 — VARIAVEIS DE EXECUCAO
+# 02 — VARIAVEIS DE EXECUCAO
 # ============================================================
 
 logger = logging.getLogger("figuras_finais")
 
 OUT_DIR = None
+FIG_DIR = None
 TAB_DIR = None
 
-FIGURAS_GERADAS = []
+FIGURAS = []
 AVISOS = []
-
-
-# ============================================================
-# 02 — CONFIGURACAO VISUAL
-# ============================================================
-
-def configurar_estilo():
-
-    plt.rcParams.update({
-
-        "figure.facecolor": "white",
-        "axes.facecolor": "white",
-
-        "font.family": "DejaVu Sans",
-        "font.size": 10,
-
-        "axes.titlesize": 12,
-        "axes.titleweight": "bold",
-        "axes.titlecolor": NAVY,
-
-        "axes.labelsize": 10,
-        "axes.labelcolor": INK,
-
-        "axes.edgecolor": HAIRLINE,
-
-        "axes.spines.top": False,
-        "axes.spines.right": False,
-
-        "axes.grid": True,
-        "axes.axisbelow": True,
-
-        "grid.color": HAIRLINE,
-        "grid.alpha": 0.65,
-        "grid.linewidth": 0.65,
-
-        "xtick.color": SLATE,
-        "ytick.color": SLATE,
-
-        "xtick.labelsize": 9,
-        "ytick.labelsize": 9,
-
-        "legend.fontsize": 9,
-        "legend.frameon": False,
-
-        "lines.linewidth": 2.0,
-
-        "savefig.dpi": DPI,
-        "savefig.facecolor": "white",
-
-        "pdf.fonttype": 42,
-        "ps.fonttype": 42,
-
-    })
 
 
 # ============================================================
@@ -247,11 +205,6 @@ def avisar(mensagem):
 
     AVISOS.append(str(mensagem))
     logger.warning(mensagem)
-
-
-def unicos(lista):
-
-    return list(dict.fromkeys(lista))
 
 
 def fmt_num(x, casas=0):
@@ -272,32 +225,91 @@ def fmt_pct(x, casas=1):
     return f"{fmt_num(x, casas)}%"
 
 
-def fmt_pp(x, casas=1):
+def rotular_codigo(valor, mapa):
 
-    return f"{fmt_num(x, casas)} p.p."
+    if pd.isna(valor):
+        return "Não informado"
+
+    texto = str(valor).strip()
+
+    if texto.lower() in {
+        "ausente",
+        "nan",
+        "null",
+        "none",
+        "",
+    }:
+        return "Não informado"
+
+    try:
+
+        numero = float(texto)
+
+        if numero.is_integer():
+
+            codigo = int(numero)
+
+            return mapa.get(
+                codigo,
+                f"Código {codigo}",
+            )
+
+    except (TypeError, ValueError):
+        pass
+
+    return texto
 
 
-def eixo_percentual(ax, eixo="y", casas=0):
+def rotular_serie(serie, mapa):
+
+    return serie.map(
+        lambda v: rotular_codigo(v, mapa)
+    )
+
+
+def eixo_pct(ax, eixo="y", casas=0):
 
     formatter = mticker.FuncFormatter(
-        lambda x, _: fmt_pct(x, casas)
+        lambda v, _: fmt_pct(v, casas)
     )
 
     if eixo == "y":
         ax.yaxis.set_major_formatter(formatter)
+
     else:
         ax.xaxis.set_major_formatter(formatter)
 
 
-def eixo_quantidade(ax, eixo="y"):
+def eixo_decimal(ax, eixo="y", casas=1):
+
+    formatter = mticker.FuncFormatter(
+        lambda v, _: fmt_num(v, casas)
+    )
+
+    if eixo == "y":
+        ax.yaxis.set_major_formatter(formatter)
+
+    else:
+        ax.xaxis.set_major_formatter(formatter)
+
+
+def eixo_contagem(ax, eixo="y"):
 
     def formatador(x, _):
 
         if abs(x) >= 1_000_000:
-            return f"{fmt_num(x / 1_000_000, 1)} mi"
+
+            return (
+                fmt_num(x / 1_000_000, 1)
+                + " mi"
+            )
 
         if abs(x) >= 1000:
-            return f"{fmt_num(x / 1000, 0)} mil"
+
+            return (
+                fmt_num(x / 1000)
+                + " mil"
+            )
 
         return fmt_num(x)
 
@@ -307,18 +319,7 @@ def eixo_quantidade(ax, eixo="y"):
 
     if eixo == "y":
         ax.yaxis.set_major_formatter(formatter)
-    else:
-        ax.xaxis.set_major_formatter(formatter)
 
-
-def eixo_decimal(ax, eixo="y", casas=1):
-
-    formatter = mticker.FuncFormatter(
-        lambda x, _: fmt_num(x, casas)
-    )
-
-    if eixo == "y":
-        ax.yaxis.set_major_formatter(formatter)
     else:
         ax.xaxis.set_major_formatter(formatter)
 
@@ -331,44 +332,15 @@ def preparar_eixo(ax, grade="y"):
     ax.tick_params(
         axis="both",
         length=0,
-        pad=6,
+        pad=5,
     )
 
+    ax.spines["top"].set_visible(False)
+    ax.spines["right"].set_visible(False)
     ax.spines["left"].set_visible(False)
-    ax.spines["bottom"].set_color(HAIRLINE)
 
-
-def rotulo_codigo(valor, mapa):
-
-    if pd.isna(valor):
-        return "Não informado"
-
-    try:
-
-        codigo = int(float(valor))
-
-        return mapa.get(
-            codigo,
-            f"Código {codigo}",
-        )
-
-    except (TypeError, ValueError):
-
-        return str(valor)
-
-
-def rotular_serie(serie, mapa):
-
-    return serie.map(
-        lambda x: rotulo_codigo(x, mapa)
-    )
-
-
-def nome_modelo(modelo):
-
-    return NOMES_MODELOS.get(
-        modelo,
-        modelo,
+    ax.spines["bottom"].set_color(
+        HAIRLINE
     )
 
 
@@ -389,21 +361,9 @@ def salvar_tabela(df, nome):
         )
 
     logger.info(
-        "Tabela salva: %s",
+        "Tabela: %s",
         caminho.name,
     )
-
-
-def ler_csv(consolidado, nome):
-
-    caminho = consolidado / nome
-
-    exigir(
-        caminho.is_file(),
-        f"Arquivo ausente: {caminho}",
-    )
-
-    return pd.read_csv(caminho)
 
 
 def salvar_json(obj, caminho):
@@ -422,14 +382,42 @@ def salvar_json(obj, caminho):
     )
 
 
+def ler_csv(pasta, nome):
+
+    caminho = pasta / nome
+
+    exigir(
+        caminho.is_file(),
+        f"Arquivo ausente: {caminho}",
+    )
+
+    return pd.read_csv(caminho)
+
+
+def imprimir(df):
+
+    if isinstance(df, pl.DataFrame):
+
+        logger.info(
+            "\n%s",
+            df.write_csv(separator="\t"),
+        )
+
+    else:
+
+        logger.info(
+            "\n%s",
+            df.to_string(index=False),
+        )
+
+
 # ============================================================
-# 04 — LOCALIZACAO UNIVERSAL
+# 04 — CAMINHOS UNIVERSAIS
 # ============================================================
 
 def raizes_disponiveis():
 
     candidatos = [
-
         Path.cwd(),
 
         *[
@@ -437,18 +425,21 @@ def raizes_disponiveis():
             for p in sys.path
             if p
         ],
-
     ]
 
-    return unicos([
+    return list(
 
-        p.resolve()
+        dict.fromkeys([
 
-        for p in candidatos
+            p.resolve()
 
-        if p.exists()
+            for p in candidatos
 
-    ])
+            if p.exists()
+
+        ])
+
+    )
 
 
 def localizar_gold():
@@ -477,37 +468,29 @@ def localizar_gold():
             / "modelagem_longitudinal",
 
             raiz
-            / "fluxo_educacao_superior"
             / "modelagem_longitudinal",
-
-            raiz / "modelagem_longitudinal",
 
             raiz,
 
         ])
 
+    obrigatorios = [
+        "features_longitudinais.parquet",
+        "alvos_longitudinais.parquet",
+        "09_auditoria_vazamento.json",
+    ]
+
     for pasta in candidatos:
 
         if all(
-
-            (pasta / nome).is_file()
-
-            for nome in [
-
-                "features_longitudinais.parquet",
-
-                "alvos_longitudinais.parquet",
-
-                "09_auditoria_vazamento.json",
-
-            ]
-
+            (pasta / a).is_file()
+            for a in obrigatorios
         ):
 
             return pasta.resolve()
 
     raise FileNotFoundError(
-        "Gold longitudinal nao localizada."
+        "Gold longitudinal nao encontrada."
     )
 
 
@@ -524,11 +507,8 @@ def localizar_reports():
     for raiz in raizes_disponiveis():
 
         candidatos.extend([
-
             raiz / "reports",
-
             raiz,
-
         ])
 
     for pasta in candidatos:
@@ -536,9 +516,7 @@ def localizar_reports():
         if (
 
             pasta
-
             / "consolidacao_final"
-
             / "30_resumo_final.json"
 
         ).is_file():
@@ -546,18 +524,17 @@ def localizar_reports():
             return pasta.resolve()
 
     raise FileNotFoundError(
-        "Resultados do script 30 nao localizados."
+        "Resultados do script 30 nao encontrados."
     )
 
 
 # ============================================================
-# 05 — LOGGING
+# 05 — LOGGING E ESTILO
 # ============================================================
 
 def configurar_logging():
 
     logger.setLevel(logging.INFO)
-
     logger.propagate = False
 
     for handler in list(logger.handlers):
@@ -569,20 +546,13 @@ def configurar_logging():
         "%(asctime)s | %(levelname)s | %(message)s"
     )
 
-    console = logging.StreamHandler(
-        sys.stdout
-    )
-
+    console = logging.StreamHandler(sys.stdout)
     console.setFormatter(formatter)
 
     arquivo = logging.FileHandler(
-
         OUT_DIR / "31_execucao.log",
-
         encoding="utf-8",
-
-        mode="a",
-
+        mode="w",
     )
 
     arquivo.setFormatter(formatter)
@@ -591,197 +561,105 @@ def configurar_logging():
     logger.addHandler(arquivo)
 
 
+def configurar_estilo():
+
+    plt.rcParams.update({
+
+        "figure.facecolor": "white",
+        "axes.facecolor": "white",
+
+        "font.family": "DejaVu Sans",
+        "font.size": 10,
+
+        "axes.titlesize": 11,
+        "axes.titleweight": "bold",
+        "axes.titlecolor": NAVY,
+
+        "axes.labelsize": 10,
+        "axes.labelcolor": INK,
+
+        "axes.edgecolor": HAIRLINE,
+
+        "axes.spines.top": False,
+        "axes.spines.right": False,
+
+        "axes.grid": True,
+        "axes.axisbelow": True,
+
+        "grid.color": HAIRLINE,
+        "grid.alpha": 0.65,
+        "grid.linewidth": 0.65,
+
+        "xtick.color": SLATE,
+        "ytick.color": SLATE,
+
+        "xtick.labelsize": 9,
+        "ytick.labelsize": 9,
+
+        "legend.fontsize": 9,
+        "legend.frameon": False,
+
+        "lines.linewidth": 2,
+
+        "savefig.dpi": DPI,
+        "savefig.facecolor": "white",
+
+        "pdf.fonttype": 42,
+        "ps.fonttype": 42,
+
+    })
+
+
 # ============================================================
-# 06 — EXPORTACAO PADRONIZADA DE FIGURAS
+# 06 — EXPORTACAO DAS FIGURAS
 # ============================================================
 
 def salvar_figura(
-
     fig,
-
     nome,
-
     titulo,
-
-    subtitulo=None,
-
-    fonte=FONTE_MODELOS,
-
-    nota=None,
-
+    nota,
 ):
 
-    fig.subplots_adjust(
-        top=0.82,
-        bottom=0.20 if nota else 0.15,
-    )
-
-    artista_fonte = fig.text(
-
-        0.025,
-
-        0.018,
-
-        fonte,
-
-        fontsize=7.5,
-
-        color=SLATE,
-
-        ha="left",
-
-        va="bottom",
-
-    )
-
-    if nota:
-
-        fig.text(
-
-            0.025,
-
-            0.045,
-
-            nota,
-
-            fontsize=7.5,
-
-            color=SLATE,
-
-            ha="left",
-
-            va="bottom",
-
-            wrap=True,
-
-        )
-
-    artista_titulo = fig.text(
-
-        0.025,
-
-        0.965,
-
-        titulo,
-
-        fontsize=16,
-
-        color=NAVY,
-
-        weight="bold",
-
-        ha="left",
-
-        va="top",
-
-    )
-
-    artista_subtitulo = None
-
-    if subtitulo:
-
-        artista_subtitulo = fig.text(
-
-            0.025,
-
-            0.905,
-
-            subtitulo,
-
-            fontsize=9.5,
-
-            color=SLATE,
-
-            ha="left",
-
-            va="top",
-
-        )
+    # Sem titulo geral e sem fonte dentro
+    # da imagem. Ambos serao inseridos
+    # editorialmente no LaTeX.
+    #
+    # Titulos dos paineis sao preservados.
 
     caminhos = []
 
-    for variante, habilitada in [
+    for extensao in ["pdf", "png"]:
 
-        ("com_titulo", GERAR_COM_TITULO),
-
-        ("sem_titulo", GERAR_SEM_TITULO),
-
-    ]:
-
-        if not habilitada:
-            continue
-
-        visivel = (
-            variante == "com_titulo"
+        caminho = (
+            FIG_DIR
+            / extensao
+            / f"{nome}.{extensao}"
         )
 
-        artista_titulo.set_visible(
-            visivel
+        fig.savefig(
+
+            caminho,
+
+            dpi=DPI,
+
+            bbox_inches="tight",
+
+            pad_inches=0.12,
+
         )
 
-        if artista_subtitulo is not None:
-
-            artista_subtitulo.set_visible(
-                visivel
-            )
-
-        fig.subplots_adjust(
-            top=0.82 if visivel else 0.95
+        caminhos.append(
+            str(caminho.relative_to(OUT_DIR))
         )
 
-        for extensao, salvar in [
-
-            ("pdf", SALVAR_PDF),
-
-            ("png", SALVAR_PNG),
-
-        ]:
-
-            if not salvar:
-                continue
-
-            pasta = (
-
-                OUT_DIR
-                / "figuras"
-                / extensao
-
-            )
-
-            pasta.mkdir(
-                parents=True,
-                exist_ok=True,
-            )
-
-            caminho = (
-                pasta / f"{nome}.{extensao}"
-            )
-
-            fig.savefig(
-
-                caminho,
-
-                dpi=DPI,
-
-                bbox_inches="tight",
-
-                pad_inches=0.16,
-
-            )
-
-            caminhos.append(
-                str(
-                    caminho.relative_to(
-                        OUT_DIR
-                    )
-                )
-            )
-
-    FIGURAS_GERADAS.append({
+    FIGURAS.append({
 
         "id": nome,
 
         "titulo": titulo,
+
+        "nota": nota,
 
         "arquivos": caminhos,
 
@@ -790,18 +668,14 @@ def salvar_figura(
     plt.close(fig)
 
     logger.info(
-
-        "FIGURA %02d | %s",
-
-        len(FIGURAS_GERADAS),
-
+        "FIGURA %02d/10 | %s",
+        len(FIGURAS),
         nome,
-
     )
 
 
 # ============================================================
-# 07 — AUDITORIA DOS RESULTADOS CONSOLIDADOS
+# 07 — AUDITORIA DO SCRIPT 30
 # ============================================================
 
 def auditar_consolidado(consolidado):
@@ -809,72 +683,48 @@ def auditar_consolidado(consolidado):
     resumo = json.loads(
 
         (
-
             consolidado
-
             / "30_resumo_final.json"
-
-        ).read_text(
-            encoding="utf-8-sig"
-        )
+        ).read_text(encoding="utf-8-sig")
 
     )
 
     exigir(
-
         resumo["status"] == "CONCLUIDO",
-
         "Script 30 nao concluido.",
-
     )
 
     exigir(
-
         resumo["testes_sinteticos_aprovados"],
-
         "Testes sinteticos reprovados.",
-
     )
 
     exigir(
-
         resumo["contrato_09_aprovado"],
-
         "Contrato longitudinal reprovado.",
-
     )
 
     exigir(
-
         resumo["auditoria_26b_aprovada"],
-
-        "Auditoria do hibrido reprovada.",
-
+        "Correcao do hibrido reprovada.",
     )
 
     exigir(
-
         resumo["n_modelos"] == 7,
-
         "Comparacao de modelos incompleta.",
+    )
 
+    exigir(
+        resumo["n_cenarios_operacionais"] == 84,
+        "Cenarios operacionais incompletos.",
     )
 
     exigir(
 
         resumo["modelo_selecionado"]["modelo"]
-
         == MODELO_PRINCIPAL,
 
         "Modelo principal divergente.",
-
-    )
-
-    exigir(
-
-        resumo["n_cenarios_operacionais"] == 84,
-
-        "Cenarios operacionais incompletos.",
 
     )
 
@@ -882,64 +732,35 @@ def auditar_consolidado(consolidado):
 
 
 # ============================================================
-# 08 — CARREGAMENTO DA GOLD
+# 08 — LEITURA DAS BASES LONGITUDINAIS
 # ============================================================
 
 def carregar_gold(gold):
 
-    arquivo_f = (
-
-        gold
-
-        / "features_longitudinais.parquet"
-
-    )
-
-    arquivo_y = (
-
-        gold
-
-        / "alvos_longitudinais.parquet"
-
-    )
-
-    colunas_f = unicos([
+    colunas_features = [
 
         *KEYS,
 
         "idade_coorte",
 
         "QT_INGRESSANTE",
-
         "QT_PERMANENCIA",
-
         "QT_DESISTENCIA",
-
         "QT_CONCLUINTE",
 
         "TADA",
-
-        "TDA",
-
         "TAP",
-
+        "TDA",
         "TCA",
 
-        "exposicao",
-
         "CO_REGIAO",
-
-        "CO_UF",
-
+        "TP_MODALIDADE_ENSINO",
+        "TP_CATEGORIA_ADMINISTRATIVA",
         "CO_CINE_AREA_GERAL",
 
-        "TP_MODALIDADE_ENSINO",
+    ]
 
-        "TP_CATEGORIA_ADMINISTRATIVA",
-
-    ])
-
-    colunas_y = [
+    colunas_alvos = [
 
         *KEYS,
 
@@ -949,114 +770,146 @@ def carregar_gold(gold):
 
         TARGET_D,
 
-        TARGET_Q,
-
     ]
 
-    lf_f = (
+    estados = (
 
-        pl.scan_parquet(arquivo_f)
+        pl.scan_parquet(
 
-        .select(colunas_f)
-
-    )
-
-    lf_y = (
-
-        pl.scan_parquet(arquivo_y)
-
-        .select(colunas_y)
-
-    )
-
-    estados = lf_f.collect()
-
-    pares = (
-
-        lf_f
-
-        .join(
-
-            lf_y,
-
-            on=KEYS,
-
-            how="inner",
-
-            validate="1:1",
+            gold
+            / "features_longitudinais.parquet"
 
         )
 
-        .collect()
+        .select(colunas_features)
+
+        .with_columns([
+
+            pl.col(c).cast(pl.Int64)
+
+            for c in [
+
+                "QT_INGRESSANTE",
+                "QT_PERMANENCIA",
+                "QT_DESISTENCIA",
+                "QT_CONCLUINTE",
+
+            ]
+
+        ])
 
     )
 
-    exigir(
+    alvos = (
+
+        pl.scan_parquet(
+
+            gold
+            / "alvos_longitudinais.parquet"
+
+        )
+
+        .select(colunas_alvos)
+
+        .with_columns(
+
+            pl.col(TARGET_D).cast(pl.Int64)
+
+        )
+
+    )
+
+    pares = estados.join(
+
+        alvos,
+
+        on=KEYS,
+
+        how="inner",
+
+        validate="1:1",
+
+    )
+
+    auditoria = pares.select([
+
+        pl.len().alias("n"),
 
         (
 
-            pares["ANO_ALVO"]
+            pl.col("ANO_ALVO")
+            != pl.col("ANO_ORIGEM") + 1
 
-            == pares["ANO_ORIGEM"] + 1
+        ).sum().alias("horizontes_invalidos"),
 
-        ).all(),
+        (
 
-        "Horizonte temporal inconsistente.",
+            pl.col(TARGET_D)
+            > pl.col("QT_PERMANENCIA")
 
+        ).sum().alias("desistentes_acima_exposicao"),
+
+        (
+
+            pl.col("QT_INGRESSANTE") <= 0
+
+        ).sum().alias("denominadores_invalidos"),
+
+    ]).collect()
+
+    imprimir(auditoria)
+
+    a = auditoria.row(
+        0,
+        named=True,
     )
 
     exigir(
-
-        pares.select(
-
-            pl.struct(KEYS).n_unique()
-
-        ).item() == pares.height,
-
-        "Duplicatas na Gold longitudinal.",
-
+        a["n"] == 2_407_858,
+        "Quantidade de pares divergente do contrato.",
     )
 
+    for c in [
+
+        "horizontes_invalidos",
+
+        "desistentes_acima_exposicao",
+
+        "denominadores_invalidos",
+
+    ]:
+
+        exigir(
+            a[c] == 0,
+            f"Auditoria reprovada: {c}",
+        )
+
+    n_estados = estados.select(
+        pl.len()
+    ).collect().item()
+
     exigir(
-
-        estados.height == 2_731_155,
-
-        "Quantidade de estados diferente do contrato 09.",
-
-    )
-
-    exigir(
-
-        pares.height == 2_407_858,
-
-        "Quantidade de pares diferente do contrato 09.",
-
+        n_estados == 2_731_155,
+        "Quantidade de estados divergente.",
     )
 
     logger.info(
-
-        "Estados longitudinais: %s",
-
-        f"{estados.height:,}",
-
+        "Estados: %s",
+        fmt_num(n_estados),
     )
 
     logger.info(
-
-        "Pares consecutivos: %s",
-
-        f"{pares.height:,}",
-
+        "Pares: %s",
+        fmt_num(a["n"]),
     )
 
     return estados, pares
 
 
-# ============================================================
-# 09 — BASE RETROSPECTIVA
-# ============================================================
-
-def carregar_retrospectivo(consolidado, resumo):
+def carregar_retrospectivo(
+    consolidado,
+    resumo,
+):
 
     base = (
 
@@ -1076,29 +929,26 @@ def carregar_retrospectivo(consolidado, resumo):
 
         base.height == resumo["n_avaliacao"],
 
-        "Base retrospectiva com tamanho incorreto.",
-
-    )
-
-    exigir(
-
-        base["ANO_ALVO"].unique().to_list()
-
-        == [ANO_RETROSPECTIVO],
-
-        "Ano retrospectivo inconsistente.",
+        "Base retrospectiva incompleta.",
 
     )
 
     exigir(
 
         base.select(
-
             pl.struct(KEYS).n_unique()
-
         ).item() == base.height,
 
-        "Duplicatas na base retrospectiva.",
+        "Chaves duplicadas no retrospectivo.",
+
+    )
+
+    exigir(
+
+        base["ANO_ALVO"].unique().to_list()
+        == [ANO_RETROSPECTIVO],
+
+        "Ano retrospectivo divergente.",
 
     )
 
@@ -1106,10 +956,13 @@ def carregar_retrospectivo(consolidado, resumo):
 
 
 # ============================================================
-# 10 — AGREGACAO EDUCACIONAL
+# 09 — AGREGACAO EDUCACIONAL
 # ============================================================
 
-def agregar_desistencia(pares, dimensoes):
+def agregar_desistencia(
+    pares,
+    dimensoes,
+):
 
     if isinstance(dimensoes, str):
 
@@ -1128,11 +981,11 @@ def agregar_desistencia(pares, dimensoes):
 
             pl.col("QT_INGRESSANTE")
             .sum()
-            .alias("ingressantes_referencia"),
+            .alias("ingressantes"),
 
             pl.col("QT_PERMANENCIA")
             .sum()
-            .alias("permanentes_expostos"),
+            .alias("permanentes"),
 
             pl.col(TARGET_D)
             .sum()
@@ -1142,23 +995,12 @@ def agregar_desistencia(pares, dimensoes):
             .mean()
             .alias("tada_media"),
 
-            pl.col(TARGET_TADA)
-            .median()
-            .alias("tada_mediana"),
-
             (
 
                 pl.col("QT_PERMANENCIA") > 0
 
             ).sum()
-            .alias("n_trajetorias_expostas"),
-
-            (
-
-                pl.col(TARGET_TADA) == 0
-
-            ).mean()
-            .alias("fracao_tada_zero"),
+            .alias("n_expostos"),
 
         ])
 
@@ -1167,40 +1009,29 @@ def agregar_desistencia(pares, dimensoes):
             (
 
                 100
-
                 * pl.col("desistentes")
-
-                / pl.col("ingressantes_referencia")
+                / pl.col("ingressantes")
 
             ).alias("tada_agregada"),
 
             pl.when(
-
-                pl.col("permanentes_expostos") > 0
-
+                pl.col("permanentes") > 0
             )
-
             .then(
 
                 100
-
                 * pl.col("desistentes")
-
-                / pl.col("permanentes_expostos")
+                / pl.col("permanentes")
 
             )
-
             .otherwise(None)
-
             .alias("risco_agregado"),
 
             (
 
                 100
-
-                * pl.col("permanentes_expostos")
-
-                / pl.col("ingressantes_referencia")
+                * pl.col("permanentes")
+                / pl.col("ingressantes")
 
             ).alias("exposicao_agregada"),
 
@@ -1209,13 +1040,9 @@ def agregar_desistencia(pares, dimensoes):
                 100
 
                 * (
-
                     1
-
-                    - pl.col("n_trajetorias_expostas")
-
+                    - pl.col("n_expostos")
                     / pl.col("n_trajetorias")
-
                 )
 
             ).alias("pct_zero_estrutural"),
@@ -1224,36 +1051,33 @@ def agregar_desistencia(pares, dimensoes):
 
         .sort(dimensoes)
 
+        .collect()
+
+        .to_pandas()
+
     )
 
-    return tabela.to_pandas()
+    return tabela
 
 
 # ============================================================
-# BLOCO A
-# DESISTENCIA COMO FENOMENO EDUCACIONAL
+# BLOCO A — FENOMENO EDUCACIONAL
 # ============================================================
 
 # ============================================================
-# FIGURA 01 — EVOLUCAO ANUAL
+# FIGURA 01 — EVOLUCAO TEMPORAL
 # ============================================================
 
-def figura_01_evolucao_anual(pares):
+def figura_01(pares):
 
     df = agregar_desistencia(
-
         pares,
-
         "ANO_ALVO",
-
     )
 
     salvar_tabela(
-
         df,
-
-        "01_evolucao_anual_desistencia.csv",
-
+        "01_evolucao_anual.csv",
     )
 
     x = df["ANO_ALVO"].to_numpy()
@@ -1261,12 +1085,11 @@ def figura_01_evolucao_anual(pares):
     fig, axes = plt.subplots(
 
         1,
+        2,
 
-        3,
+        figsize=(11.4, 4.1),
 
-        figsize=(13, 4.6),
-
-        gridspec_kw={"wspace": 0.32},
+        layout="constrained",
 
     )
 
@@ -1285,87 +1108,73 @@ def figura_01_evolucao_anual(pares):
     )
 
     ax.set_title(
-        "Desistentes observados",
+        "A. Desistentes observados",
         loc="left",
     )
 
-    eixo_quantidade(ax)
+    ax.set_ylabel("Estudantes")
+
+    eixo_contagem(ax)
 
     ax = axes[1]
 
     ax.plot(
 
         x,
-
         df["tada_media"],
 
         color=NAVY,
-
         marker="o",
+        markersize=4,
 
-        label="Média das trajetórias",
+        label="TADA média",
 
     )
 
     ax.plot(
 
         x,
-
         df["tada_agregada"],
 
         color=TEAL,
-
         marker="s",
+        markersize=4,
 
-        label="Taxa agregada",
+        label="TADA agregada",
 
     )
-
-    ax.set_title(
-        "Taxa anual de desistência",
-        loc="left",
-    )
-
-    eixo_percentual(ax)
-
-    ax.legend(
-        loc="upper right",
-        fontsize=8,
-    )
-
-    ax = axes[2]
 
     ax.plot(
 
         x,
-
         df["risco_agregado"],
 
         color=AMBER,
+        marker="D",
+        markersize=4,
 
-        marker="o",
+        label="Risco condicional",
 
     )
 
     ax.set_title(
-        "Risco entre permanentes",
+        "B. Intensidade da desistência",
         loc="left",
     )
 
-    eixo_percentual(ax)
+    eixo_pct(ax)
+
+    ax.legend()
 
     for ax in axes:
 
         preparar_eixo(ax)
 
-        ax.set_xticks(
-            x[::2]
+        ticks = sorted(
+            set(x[::2]) | {x[-1]}
         )
 
-        ax.tick_params(
-            axis="x",
-            rotation=45,
-        )
+        ax.set_xticks(ticks)
 
         ax.set_xlabel("Ano-alvo")
 
@@ -1375,21 +1184,15 @@ def figura_01_evolucao_anual(pares):
 
         fig,
 
-        "fig_01_evolucao_anual_desistencia",
+        "fig_01_evolucao_desistencia",
 
-        "Evolução da desistência no universo estudado",
+        "Evolução anual da desistência no universo estudado",
 
-        "Contagens, taxa anual e risco condicional",
-
-        fonte=FONTE_INEP,
-
-        nota=(
+        (
 
             "A composição das coortes varia entre os anos. "
-
-            "Os resultados não representam necessariamente "
-
-            "todo o ensino superior brasileiro."
+            "Não corresponde necessariamente à totalidade "
+            "dos estudantes do ensino superior brasileiro."
 
         ),
 
@@ -1397,10 +1200,10 @@ def figura_01_evolucao_anual(pares):
 
 
 # ============================================================
-# FIGURA 02 — IDADE DA COORTE
+# FIGURA 02 — DESISTENCIA E EXPOSICAO POR IDADE
 # ============================================================
 
-def figura_02_idade_coorte(pares):
+def figura_02(pares):
 
     df = agregar_desistencia(
 
@@ -1410,9 +1213,6 @@ def figura_02_idade_coorte(pares):
 
     )
 
-    # A idade refere-se ao ano de origem.
-    # O desfecho pertence ao ano seguinte.
-
     df["idade_alvo"] = (
         df["idade_coorte"] + 1
     )
@@ -1421,79 +1221,59 @@ def figura_02_idade_coorte(pares):
 
         df,
 
-        "02_dinamica_idade_coorte.csv",
+        "02_dinamica_idade.csv",
 
     )
 
-    x = df["idade_alvo"]
+    x = df["idade_alvo"].to_numpy()
 
     fig, axes = plt.subplots(
 
         1,
-
         2,
 
-        figsize=(11, 4.8),
+        figsize=(11.4, 4.3),
 
-        gridspec_kw={"wspace": 0.28},
+        layout="constrained",
 
     )
 
     ax = axes[0]
 
-    ax.plot(
+    for coluna, cor, nome in [
 
-        x,
+        ("tada_media", NAVY, "TADA média"),
 
-        df["tada_media"],
+        ("tada_agregada", TEAL, "TADA agregada"),
 
-        marker="o",
+        ("risco_agregado", AMBER, "Risco condicional"),
 
-        color=NAVY,
+    ]:
 
-        label="TADA média",
+        ax.plot(
 
-    )
+            x,
 
-    ax.plot(
+            df[coluna],
 
-        x,
+            marker="o",
 
-        df["tada_agregada"],
+            color=cor,
 
-        marker="s",
+            label=nome,
 
-        color=TEAL,
-
-        label="TADA agregada",
-
-    )
-
-    ax.plot(
-
-        x,
-
-        df["risco_agregado"],
-
-        marker="D",
-
-        color=AMBER,
-
-        label="Risco condicional",
-
-    )
+        )
 
     ax.set_title(
-
-        "Intensidade da desistência",
-
+        "A. Intensidade da desistência",
         loc="left",
-
     )
 
-    ax.legend()
+    eixo_pct(ax)
 
-    eixo_percentual(ax)
+    ax.set_ylim(bottom=0)
+
+    ax.legend()
 
     ax = axes[1]
 
@@ -1519,25 +1299,22 @@ def figura_02_idade_coorte(pares):
 
         color=AMBER,
 
-        linestyle="--",
-
         marker="s",
+
+        linestyle="--",
 
         label="Trajetórias sem permanentes",
 
     )
 
     ax.set_title(
-
-        "Redução da exposição",
-
+        "B. População exposta",
         loc="left",
-
     )
 
     ax.set_ylim(0, 105)
 
-    eixo_percentual(ax)
+    eixo_pct(ax)
 
     ax.legend()
 
@@ -1551,27 +1328,19 @@ def figura_02_idade_coorte(pares):
             "Idade da coorte no ano-alvo"
         )
 
-        ax.set_ylim(bottom=0)
-
     salvar_figura(
 
         fig,
 
         "fig_02_dinamica_idade_coorte",
 
-        "A desistência ao longo da trajetória universitária",
+        "Desistência e exposição ao longo da trajetória universitária",
 
-        "Taxas anuais, risco condicional e população exposta",
+        (
 
-        fonte=FONTE_INEP,
-
-        nota=(
-
-            "Idade zero corresponde ao ano de ingresso; "
-
-            "os pares longitudinais começam a prever "
-
-            "desfechos na idade seguinte."
+            "Idade zero corresponde ao ano de ingresso. "
+            "Os pares preditivos avaliam o desfecho "
+            "no ano seguinte ao de origem."
 
         ),
 
@@ -1582,188 +1351,209 @@ def figura_02_idade_coorte(pares):
 # FIGURA 03 — PERMANENCIA, DESISTENCIA E CONCLUSAO
 # ============================================================
 
-def figura_03_estados_acumulados(estados):
+def figura_03(estados):
 
-    # --------------------------------------------------------
-    # Auditoria das identidades
-    # --------------------------------------------------------
+    # Todas as contagens sao convertidas para
+    # Int64 antes das somas, evitando overflow
+    # de agregacoes em tipos inteiros menores.
 
     diagnostico = estados.with_columns([
 
         (
+
             pl.col("QT_PERMANENCIA")
+
             + pl.col("QT_DESISTENCIA")
+
             + pl.col("QT_CONCLUINTE")
+
             - pl.col("QT_INGRESSANTE")
-        ).alias("residuo_contagem"),
+
+        ).alias("residuo_contagens"),
 
         (
-            pl.col("TAP")
-            + pl.col("TDA")
-            + pl.col("TCA")
+
+            pl.col("TAP").cast(pl.Float64)
+
+            + pl.col("TDA").cast(pl.Float64)
+
+            + pl.col("TCA").cast(pl.Float64)
+
             - 100
+
         ).alias("residuo_taxas"),
 
     ])
+
+    taxas_invalidas = pl.any_horizontal([
+
+        pl.col(c).is_null()
+
+        | ~pl.col(c).is_finite()
+
+        | (pl.col(c) < 0)
+
+        | (pl.col(c) > 100)
+
+        for c in ["TAP", "TDA", "TCA"]
+
+    ])
+
+    diagnostico = diagnostico.with_columns(
+
+        (
+
+            ~taxas_invalidas
+
+            & (
+                pl.col("residuo_taxas").abs()
+                <= TOL_TAXAS
+            )
+
+            & pl.col("QT_INGRESSANTE").is_not_null()
+
+            & (pl.col("QT_INGRESSANTE") > 0)
+
+        )
+
+        .fill_null(False)
+
+        .alias("taxas_validas")
+
+    )
 
     auditoria = diagnostico.select([
 
         pl.len().alias("n_registros"),
 
         (
-            pl.col("residuo_contagem") != 0
+
+            pl.col("residuo_contagens") != 0
+
         ).sum().alias("n_contagens_divergentes"),
 
-        pl.col("residuo_contagem")
+        pl.col("residuo_contagens")
         .abs()
         .max()
-        .alias("maior_residuo_contagem"),
+        .alias("maior_residuo_contagens"),
 
-        pl.col("residuo_contagem")
+        pl.col("residuo_contagens")
         .sum()
-        .alias("saldo_residuo_contagem"),
-
-        (
-            pl.col("residuo_taxas").abs() > 0.021
-        ).sum().alias("n_taxas_divergentes"),
+        .alias("saldo_residuos_contagens"),
 
         pl.col("residuo_taxas")
         .abs()
         .max()
         .alias("maior_residuo_taxas"),
 
-        pl.col("residuo_taxas")
-        .abs()
-        .mean()
-        .alias("residuo_medio_taxas"),
+        (
 
-    ])
+            ~pl.col("taxas_validas")
 
-    logger.info("=" * 80)
+        ).sum().alias("n_taxas_invalidas"),
+
+    ]).collect()
+
+    logger.info("=" * 70)
 
     logger.info(
         "AUDITORIA DOS ESTADOS ACUMULADOS"
     )
 
-    logger.info(
-        "\n%s",
-        auditoria.write_csv(separator="\t"),
+    imprimir(auditoria)
+
+    a = auditoria.row(
+        0,
+        named=True,
     )
 
-    divergencias = (
+    if a["n_contagens_divergentes"] > 0:
 
-        diagnostico
+        avisar(
 
-        .filter(
-            pl.col("residuo_contagem") != 0
-        )
-
-        .with_columns(
-
-            pl.col("residuo_contagem")
-            .abs()
-            .alias("residuo_absoluto")
+            "As contagens acumuladas nao reproduzem "
+            "integralmente o numero original de ingressantes. "
+            "A figura utiliza as taxas publicadas, "
+            "sem normalizar as contagens."
 
         )
 
-        .sort(
-            "residuo_absoluto",
-            descending=True,
+        divergencias = (
+
+            diagnostico
+
+            .filter(
+                pl.col("residuo_contagens") != 0
+            )
+
+            .with_columns(
+
+                pl.col("residuo_contagens")
+                .abs()
+                .alias("residuo_absoluto")
+
+            )
+
+            .sort(
+                "residuo_absoluto",
+                descending=True,
+            )
+
+            .select([
+
+                *KEYS,
+
+                "idade_coorte",
+
+                "QT_INGRESSANTE",
+
+                "QT_PERMANENCIA",
+
+                "QT_DESISTENCIA",
+
+                "QT_CONCLUINTE",
+
+                "TAP",
+
+                "TDA",
+
+                "TCA",
+
+                "residuo_contagens",
+
+                "residuo_taxas",
+
+            ])
+
+            .head(10)
+
+            .collect()
+
         )
 
-        .select([
+        imprimir(divergencias)
 
-            *KEYS,
+    if a["n_taxas_invalidas"] > 0:
 
-            "idade_coorte",
+        avisar(
 
-            "QT_INGRESSANTE",
+            f"{a['n_taxas_invalidas']} registros "
+            "com taxas acumuladas invalidas. "
+            "Exclusao restrita a figura 03."
 
-            "QT_PERMANENCIA",
-
-            "QT_DESISTENCIA",
-
-            "QT_CONCLUINTE",
-
-            "TAP",
-
-            "TDA",
-
-            "TCA",
-
-            "residuo_contagem",
-
-            "residuo_taxas",
-
-        ])
-
-        .head(20)
-
-    )
-
-    if divergencias.height > 0:
-
-        logger.warning(
-            "Divergencias entre as contagens "
-            "e o numero de ingressantes."
         )
 
-        logger.info(
-            "\n%s",
-            divergencias.write_csv(
-                separator="\t",
-                float_precision=4,
-            ),
-        )
-
-    # --------------------------------------------------------
-    # Validade das taxas publicadas
-    # --------------------------------------------------------
-
-    taxas_invalidas = diagnostico.filter(
-
-        pl.any_horizontal([
-
-            pl.col(c).is_null()
-            | ~pl.col(c).is_finite()
-            | (pl.col(c) < 0)
-            | (pl.col(c) > 100)
-
-            for c in ["TAP", "TDA", "TCA"]
-
-        ])
-
-        | (
-            pl.col("residuo_taxas").abs()
-            > 0.021
-        )
-
-        | pl.col("QT_INGRESSANTE").is_null()
-
-        | (
-            pl.col("QT_INGRESSANTE") <= 0
-        )
-
-    )
-
-    exigir(
-
-        taxas_invalidas.height == 0,
-
-        (
-            "Taxas acumuladas invalidas: "
-            f"{taxas_invalidas.height} registros."
-        ),
-
-    )
-
-    # --------------------------------------------------------
-    # Agregacao ponderada pelos ingressantes
-    # --------------------------------------------------------
+    # Agregacao ponderada das taxas publicadas.
+    # Nao se divide cada contagem pela soma
+    # dos tres estados para forcar 100%.
 
     df = (
 
         diagnostico
+
+        .filter(
+            pl.col("taxas_validas")
+        )
 
         .group_by("idade_coorte")
 
@@ -1789,78 +1579,67 @@ def figura_03_estados_acumulados(estados):
             .alias("concluintes"),
 
             (
-                pl.col("TAP")
+
+                pl.col("TAP").cast(pl.Float64)
+
                 * pl.col("QT_INGRESSANTE")
-            )
-            .sum()
-            .alias("tap_ponderada"),
+
+            ).sum().alias("tap_ponderada"),
 
             (
-                pl.col("TDA")
+
+                pl.col("TDA").cast(pl.Float64)
+
                 * pl.col("QT_INGRESSANTE")
-            )
-            .sum()
-            .alias("tda_ponderada"),
+
+            ).sum().alias("tda_ponderada"),
 
             (
-                pl.col("TCA")
-                * pl.col("QT_INGRESSANTE")
-            )
-            .sum()
-            .alias("tca_ponderada"),
 
-            pl.col("residuo_contagem")
-            .sum()
-            .alias("residuo_contagem"),
+                pl.col("TCA").cast(pl.Float64)
+
+                * pl.col("QT_INGRESSANTE")
+
+            ).sum().alias("tca_ponderada"),
 
         ])
 
         .sort("idade_coorte")
 
+        .collect()
+
         .to_pandas()
 
     )
 
-    # Taxas publicadas ponderadas
-
-    df["permanentes_pct"] = (
-
-        df["tap_ponderada"]
-        / df["ingressantes"]
-
+    exigir(
+        len(df) > 0,
+        "Nao existem estados validos para figura 03.",
     )
 
-    df["desistentes_pct"] = (
+    for nome, taxa in [
 
-        df["tda_ponderada"]
-        / df["ingressantes"]
+        ("permanentes", "tap"),
 
-    )
+        ("desistentes", "tda"),
 
-    df["concluintes_pct"] = (
-
-        df["tca_ponderada"]
-        / df["ingressantes"]
-
-    )
-
-    # Taxas reconstruidas pelas contagens,
-    # mantidas para comparacao.
-
-    for nome in [
-
-        "permanentes",
-
-        "desistentes",
-
-        "concluintes",
+        ("concluintes", "tca"),
 
     ]:
 
-        df[nome + "_pct_reconstruida"] = (
+        df[f"{nome}_pct"] = (
+
+            df[f"{taxa}_ponderada"]
+            / df["ingressantes"]
+
+        )
+
+        df[f"{nome}_pct_contagens"] = (
 
             100
+
             * df[nome]
+
             / df["ingressantes"]
 
         )
@@ -1875,31 +1654,67 @@ def figura_03_estados_acumulados(estados):
 
     )
 
-    df["soma_taxas_reconstruidas"] = (
+    df["soma_taxas_contagens"] = (
 
-        df["permanentes_pct_reconstruida"]
+        df["permanentes_pct_contagens"]
 
-        + df["desistentes_pct_reconstruida"]
+        + df["desistentes_pct_contagens"]
 
-        + df["concluintes_pct_reconstruida"]
+        + df["concluintes_pct_contagens"]
 
     )
 
-    logger.info(
+    # Quantidade de registros validos e invalidos
+    # por idade, permitindo avaliar eventual exclusao.
 
-        "\n%s",
+    cobertura = (
 
-        df[[
+        diagnostico
 
-            "idade_coorte",
+        .group_by("idade_coorte")
 
-            "soma_taxas_publicadas",
+        .agg([
 
-            "soma_taxas_reconstruidas",
+            pl.len()
+            .alias("n_original"),
 
-            "residuo_contagem",
+            pl.col("taxas_validas")
+            .sum()
+            .alias("n_validos"),
 
-        ]].to_string(index=False),
+        ])
+
+        .collect()
+
+        .to_pandas()
+
+    )
+
+    df = df.merge(
+
+        cobertura,
+
+        on="idade_coorte",
+
+        how="outer",
+
+        validate="one_to_one",
+
+    ).sort_values("idade_coorte")
+
+    df["n_excluidos"] = (
+
+        df["n_original"]
+
+        - df["n_validos"]
+
+    )
+
+    exigir(
+
+        df["soma_taxas_publicadas"].notna().all(),
+
+        "Alguma idade ficou sem taxas acumuladas validas.",
 
     )
 
@@ -1911,13 +1726,29 @@ def figura_03_estados_acumulados(estados):
 
             100,
 
-            atol=0.021,
+            atol=TOL_TAXAS,
 
             rtol=0,
 
         ),
 
         "Taxas publicadas ponderadas inconsistentes.",
+
+    )
+
+    imprimir(
+
+        df[[
+
+            "idade_coorte",
+
+            "n_excluidos",
+
+            "soma_taxas_publicadas",
+
+            "soma_taxas_contagens",
+
+        ]]
 
     )
 
@@ -1929,13 +1760,11 @@ def figura_03_estados_acumulados(estados):
 
     )
 
-    # --------------------------------------------------------
-    # Visualizacao
-    # --------------------------------------------------------
-
     fig, ax = plt.subplots(
 
-        figsize=(9.5, 4.8)
+        figsize=(9.3, 4.5),
+
+        layout="constrained",
 
     )
 
@@ -1963,28 +1792,23 @@ def figura_03_estados_acumulados(estados):
 
         ],
 
-        alpha=0.94,
+        alpha=0.95,
 
     )
-
-    ax.set_xlim(
-        x.min(),
-        x.max(),
-    )
-
-    ax.set_ylim(0, 100.05)
 
     ax.set_xticks(x)
 
-    ax.set_xlabel(
-        "Idade da coorte"
-    )
+    ax.set_xlim(x.min(), x.max())
+
+    ax.set_ylim(0, 100.05)
+
+    ax.set_xlabel("Idade da coorte")
 
     ax.set_ylabel(
         "Participação nos ingressantes"
     )
 
-    eixo_percentual(ax)
+    eixo_pct(ax)
 
     preparar_eixo(ax)
 
@@ -1992,7 +1816,7 @@ def figura_03_estados_acumulados(estados):
 
         loc="upper center",
 
-        bbox_to_anchor=(0.5, 1.10),
+        bbox_to_anchor=(0.5, 1.13),
 
         ncol=3,
 
@@ -2002,21 +1826,17 @@ def figura_03_estados_acumulados(estados):
 
         fig,
 
-        "fig_03_permanencia_desistencia_conclusao",
+        "fig_03_destinos_acumulados",
 
-        "Destinos acumulados das coortes de ingresso",
+        "Permanência, desistência e conclusão das coortes",
 
-        "Taxas publicadas ponderadas pelos ingressantes",
+        (
 
-        fonte=FONTE_INEP,
-
-        nota=(
-
-            "Indicadores acumulados publicados pelo INEP. "
-
-            "A composição das coortes disponíveis "
-
-            "pode variar com a idade."
+            "Taxas acumuladas publicadas pelo INEP, "
+            "ponderadas pelos ingressantes originais. "
+            f"Registros excluídos por invalidade: "
+            f"{a['n_taxas_invalidas']}. "
+            "A composição das coortes varia com a idade."
 
         ),
 
@@ -2024,452 +1844,183 @@ def figura_03_estados_acumulados(estados):
 
 
 # ============================================================
-# FIGURAS 04–07 — HETEROGENEIDADE EDUCACIONAL
+# FIGURA 04 — PERFIL DA DESISTENCIA
 # ============================================================
 
-def figura_desistencia_grupos(
-
-    pares,
-
-    coluna,
-
-    mapa,
-
-    nome,
-
-    titulo,
-
-):
-
-    # Mesmo ano-alvo para comparabilidade
-    # transversal entre os grupos.
+def figura_04(pares):
 
     recorte = pares.filter(
 
         pl.col("ANO_ALVO")
-
         == ANO_RETROSPECTIVO
 
     )
 
-    df = agregar_desistencia(
+    dimensoes = [
 
-        recorte,
+        (
+            "CO_REGIAO",
+            REGIOES,
+            "A. Grande região",
+        ),
 
-        coluna,
+        (
+            "TP_MODALIDADE_ENSINO",
+            MODALIDADES,
+            "B. Modalidade",
+        ),
 
-    )
+        (
+            "TP_CATEGORIA_ADMINISTRATIVA",
+            CATEGORIAS,
+            "C. Categoria administrativa",
+        ),
 
-    df["grupo"] = rotular_serie(
+        (
+            "CO_CINE_AREA_GERAL",
+            AREAS_CINE,
+            "D. Área de formação",
+        ),
 
-        df[coluna],
-
-        mapa,
-
-    )
-
-    df["grupo_pequeno"] = (
-
-        df["n_trajetorias_expostas"]
-
-        < MIN_GRUPO
-
-    )
-
-    salvar_tabela(
-
-        df,
-
-        nome.replace("fig_", "") + ".csv",
-
-    )
-
-    df = df.sort_values(
-
-        "tada_agregada",
-
-        ascending=True,
-
-    )
-
-    y = np.arange(len(df))
-
-    altura = max(
-
-        4.5,
-
-        1.8 + 0.45 * len(df),
-
-    )
+    ]
 
     fig, axes = plt.subplots(
 
-        1,
-
+        2,
         2,
 
-        figsize=(12, altura),
+        figsize=(14, 9),
 
-        sharey=True,
-
-        gridspec_kw={"wspace": 0.20},
+        layout="constrained",
 
     )
 
-    ax = axes[0]
+    tabelas = []
 
-    barras = ax.barh(
+    for ax, (coluna, mapa, titulo) in zip(
 
-        y,
+        axes.flat,
 
-        df["tada_agregada"],
+        dimensoes,
 
-        color=[
+    ):
 
-            GRAY if pequeno else TEAL
+        df = agregar_desistencia(
 
-            for pequeno in df["grupo_pequeno"]
+            recorte,
 
-        ],
-
-        height=0.62,
-
-    )
-
-    ax.set_yticks(
-        y,
-        df["grupo"],
-    )
-
-    ax.set_title(
-
-        "Taxa anual agregada",
-
-        loc="left",
-
-    )
-
-    eixo_percentual(ax, "x", 1)
-
-    ax.bar_label(
-
-        barras,
-
-        labels=[
-
-            fmt_pct(v)
-
-            for v in df["tada_agregada"]
-
-        ],
-
-        padding=4,
-
-        fontsize=8,
-
-    )
-
-    ax.margins(x=0.22)
-
-    preparar_eixo(
-        ax,
-        grade="x",
-    )
-
-    ax = axes[1]
-
-    barras = ax.barh(
-
-        y,
-
-        df["risco_agregado"].fillna(0),
-
-        color=[
-
-            GRAY if pequeno else AMBER
-
-            for pequeno in df["grupo_pequeno"]
-
-        ],
-
-        height=0.62,
-
-    )
-
-    ax.set_title(
-
-        "Risco entre permanentes",
-
-        loc="left",
-
-    )
-
-    eixo_percentual(ax, "x", 0)
-
-    ax.bar_label(
-
-        barras,
-
-        labels=[
-
-            fmt_pct(v)
-            if pd.notna(v)
-            else "—"
-
-            for v in df["risco_agregado"]
-
-        ],
-
-        padding=4,
-
-        fontsize=8,
-
-    )
-
-    preparar_eixo(
-        ax,
-        grade="x",
-    )
-
-    ax.margins(x=0.22)
-
-    fig.subplots_adjust(
-        left=0.30,
-        right=0.97,
-    )
-
-    salvar_figura(
-
-        fig,
-
-        nome,
-
-        titulo,
-
-        f"Desfechos observados em {ANO_RETROSPECTIVO}",
-
-        fonte=FONTE_INEP,
-
-        nota=(
-
-            "Comparação descritiva, sem ajuste pela composição "
-
-            "dos grupos. Cinza: menos de 30 trajetórias expostas."
-
-        ),
-
-    )
-
-
-# ============================================================
-# FIGURA 08 — DISTRIBUICAO DA TADA
-# ============================================================
-
-def figura_08_heterogeneidade(pares):
-
-    df = (
-
-        pares
-
-        .filter(
-
-            pl.col("ANO_ALVO")
-
-            == ANO_RETROSPECTIVO
+            coluna,
 
         )
 
-        .select([
+        df["dimensao"] = coluna
 
-            TARGET_TADA,
+        df["codigo"] = df[coluna].astype(str)
 
-            "QT_PERMANENCIA",
+        df["grupo"] = rotular_serie(
 
-        ])
+            df[coluna],
 
-        .to_pandas()
+            mapa,
 
-    )
+        )
 
-    expostos = df[
+        df["grupo_pequeno"] = (
 
-        df["QT_PERMANENCIA"] > 0
+            df["n_expostos"] < MIN_GRUPO
 
-    ].copy()
+        )
 
-    positivos = expostos.loc[
+        tabelas.append(
 
-        expostos[TARGET_TADA] > 0,
+            df.drop(columns=[coluna])
 
-        TARGET_TADA,
+        )
 
-    ]
+        df = df.sort_values(
 
-    categorias = [
+            "tada_agregada",
 
-        "Zero estrutural",
+            ascending=True,
 
-        "Zero entre expostos",
+        )
 
-        "TADA positiva",
+        y = np.arange(len(df))
 
-    ]
+        barras = ax.barh(
 
-    contagens = [
+            y,
 
-        int(
-            (
-                df["QT_PERMANENCIA"] == 0
-            ).sum()
-        ),
+            df["tada_agregada"],
 
-        int(
-            (
-                expostos[TARGET_TADA] == 0
-            ).sum()
-        ),
+            height=0.62,
 
-        len(positivos),
+            color=[
 
-    ]
+                GRAY if pequeno else TEAL
 
-    fig, axes = plt.subplots(
-
-        1,
-
-        2,
-
-        figsize=(11, 4.8),
-
-        gridspec_kw={"wspace": 0.36},
-
-    )
-
-    ax = axes[0]
-
-    barras = ax.barh(
-
-        categorias[::-1],
-
-        contagens[::-1],
-
-        color=[TEAL, BLUE, GRAY],
-
-        height=0.58,
-
-    )
-
-    ax.bar_label(
-
-        barras,
-
-        labels=[
-
-            f"{fmt_num(n)}\n"
-
-            f"({fmt_pct(100*n/len(df))})"
-
-            for n in contagens[::-1]
-
-        ],
-
-        padding=5,
-
-        fontsize=8,
-
-    )
-
-    ax.margins(x=0.35)
-
-    eixo_quantidade(ax, "x")
-
-    preparar_eixo(ax, "x")
-
-    ax.set_title(
-
-        "Composição das trajetórias",
-
-        loc="left",
-
-    )
-
-    ax = axes[1]
-
-    ax.hist(
-
-        positivos,
-
-        bins=np.linspace(0, 100, 41),
-
-        color=TEAL,
-
-        edgecolor="white",
-
-    )
-
-    ax.axvline(
-
-        positivos.median(),
-
-        color=AMBER,
-
-        linestyle="--",
-
-        label=(
-
-            "Mediana: "
-
-            + fmt_pct(
-                positivos.median()
-            )
-
-        ),
-
-    )
-
-    ax.set_title(
-
-        "Taxas positivas",
-
-        loc="left",
-
-    )
-
-    ax.set_xlabel(
-        "Taxa anual de desistência"
-    )
-
-    ax.set_ylabel(
-        "Trajetórias"
-    )
-
-    eixo_percentual(ax, "x")
-
-    eixo_quantidade(ax)
-
-    preparar_eixo(ax)
-
-    ax.legend()
-
-    salvar_tabela(
-
-        pd.DataFrame({
-
-            "grupo": categorias,
-
-            "n": contagens,
-
-            "participacao_pct": [
-
-                100 * n / len(df)
-
-                for n in contagens
+                for pequeno in df["grupo_pequeno"]
 
             ],
 
-        }),
+        )
 
-        "08_composicao_tada.csv",
+        ax.set_yticks(
+
+            y,
+
+            df["grupo"],
+
+        )
+
+        ax.set_title(
+            titulo,
+            loc="left",
+        )
+
+        ax.bar_label(
+
+            barras,
+
+            labels=[
+
+                fmt_pct(v)
+
+                for v in df["tada_agregada"]
+
+            ],
+
+            fontsize=8,
+
+            padding=4,
+
+        )
+
+        ax.margins(x=0.23)
+
+        eixo_pct(
+            ax,
+            "x",
+            1,
+        )
+
+        preparar_eixo(
+            ax,
+            "x",
+        )
+
+        ax.set_xlabel(
+            "TADA agregada"
+        )
+
+    salvar_tabela(
+
+        pd.concat(
+            tabelas,
+            ignore_index=True,
+        ),
+
+        "04_perfil_desistencia.csv",
 
     )
 
@@ -2477,19 +2028,16 @@ def figura_08_heterogeneidade(pares):
 
         fig,
 
-        "fig_08_heterogeneidade_tada",
+        "fig_04_perfil_desistencia",
 
-        "A heterogeneidade da desistência entre trajetórias",
+        "Perfil da desistência segundo características educacionais",
 
-        "Distribuição das taxas observadas em 2024",
+        (
 
-        fonte=FONTE_INEP,
-
-        nota=(
-
-            "Zero estrutural: nenhuma pessoa permanecia "
-
-            "exposta à desistência no ano de origem."
+            "Desfechos observados em 2024. "
+            "Taxas reconstruídas pelas contagens. "
+            "Cinza indica menos de 30 trajetórias expostas. "
+            "Comparações sem ajuste pela composição dos grupos."
 
         ),
 
@@ -2497,23 +2045,23 @@ def figura_08_heterogeneidade(pares):
 
 
 # ============================================================
-# BLOCO B
-# DESEMPENHO E CAPACIDADE PREDITIVA
+# BLOCO B — DESEMPENHO PREDITIVO
 # ============================================================
 
 # ============================================================
-# FIGURA 09 — COMPARACAO DOS MODELOS
+# FIGURA 05 — COMPARACAO DOS SETE MODELOS
 # ============================================================
 
-def figura_09_comparacao(ranking, retro):
+def figura_05(ranking, retro):
 
     df = ranking.merge(
 
-        retro[
-
-            ["modelo", "mae", "rmse", "r2"]
-
-        ],
+        retro[[
+            "modelo",
+            "mae",
+            "rmse",
+            "r2",
+        ]],
 
         on="modelo",
 
@@ -2529,149 +2077,164 @@ def figura_09_comparacao(ranking, retro):
 
     )
 
-    y = np.arange(len(df))
+    salvar_tabela(
+
+        df[[
+
+            "modelo",
+
+            "mae_medio",
+            "rmse_medio",
+            "r2_medio",
+
+            "mae",
+            "rmse",
+            "r2",
+
+        ]],
+
+        "05_comparacao_modelos.csv",
+
+    )
 
     fig, axes = plt.subplots(
 
-        1,
-
+        2,
         3,
 
-        figsize=(13.5, 5.4),
+        figsize=(13, 7.3),
 
         sharey=True,
 
-        gridspec_kw={"wspace": 0.16},
+        layout="constrained",
 
     )
 
-    for ax, metrica, nome in zip(
+    y = np.arange(len(df))
 
-        axes,
+    for i, periodo in enumerate([
 
-        ["mae", "rmse", "r2"],
+        "Validação média 2020–2023",
 
-        ["MAE", "RMSE", "R²"],
+        "Retrospectivo 2024",
 
-    ):
+    ]):
 
-        barras = ax.barh(
+        for j, metrica in enumerate([
 
-            y + 0.17,
+            "mae",
+            "rmse",
+            "r2",
 
-            df[metrica + "_medio"],
+        ]):
 
-            height=0.29,
+            ax = axes[i, j]
 
-            color=[
+            coluna = (
 
-                CORES_MODELOS[m]
+                metrica + "_medio"
 
-                for m in df["modelo"]
+                if i == 0
 
-            ],
+                else metrica
 
-        )
+            )
 
-        ax.barh(
+            barras = ax.barh(
 
-            y - 0.17,
+                y,
 
-            df[metrica],
+                df[coluna],
 
-            height=0.29,
+                color=[
 
-            color="white",
+                    CORES_MODELOS[m]
 
-            edgecolor=[
+                    for m in df["modelo"]
 
-                CORES_MODELOS[m]
+                ],
 
-                for m in df["modelo"]
+                height=0.64,
 
-            ],
+            )
 
-            linewidth=1.15,
+            ax.set_yticks(
 
-        )
+                y,
 
-        ax.set_yticks(
+                df["modelo"].map(NOMES_MODELOS),
 
-            y,
+            )
 
-            df["modelo"].map(nome_modelo),
+            nome = (
 
-        )
+                "R²"
 
-        ax.set_title(
-            nome,
-            loc="left",
-        )
+                if metrica == "r2"
 
-        preparar_eixo(
-            ax,
-            grade="x",
-        )
+                else metrica.upper()
 
-        eixo_decimal(
-            ax,
-            eixo="x",
-            casas=1,
-        )
+            )
 
-        ax.margins(x=0.10)
+            ax.set_title(
 
-    fig.legend(
+                f"{nome} — {periodo}",
 
-        handles=[
+                loc="left",
 
-            Patch(
+                fontsize=9,
 
-                facecolor=SLATE,
+            )
 
-                label="Validação média 2020–2023",
+            ax.bar_label(
 
-            ),
+                barras,
 
-            Patch(
+                labels=[
 
-                facecolor="white",
+                    fmt_num(v, 3)
 
-                edgecolor=SLATE,
+                    for v in df[coluna]
 
-                label="Retrospectivo 2024",
+                ],
 
-            ),
+                fontsize=8,
 
-        ],
+                padding=3,
 
-        loc="lower center",
+            )
 
-        bbox_to_anchor=(0.55, 0.10),
+            ax.margins(x=0.24)
 
-        ncol=2,
+            eixo_decimal(
 
-    )
+                ax,
 
-    fig.subplots_adjust(
-        left=0.18
-    )
+                "x",
+
+                2 if metrica == "r2" else 1,
+
+            )
+
+            preparar_eixo(
+                ax,
+                "x",
+            )
 
     salvar_figura(
 
         fig,
 
-        "fig_09_comparacao_modelos",
+        "fig_05_comparacao_modelos",
 
-        "Desempenho preditivo dos sete finalistas",
+        "Desempenho dos sete modelos finalistas",
 
-        "Avaliação temporal e retrospectiva na mesma unidade de análise",
-
-        nota=(
+        (
 
             "MAE e RMSE em pontos percentuais. "
-
-            "CatBoost selecionado pelo menor MAE médio de validação."
+            "O CatBoost foi selecionado pelo menor "
+            "MAE médio das validações temporais, "
+            "e não pelo desempenho retrospectivo."
 
         ),
 
@@ -2679,20 +2242,19 @@ def figura_09_comparacao(ranking, retro):
 
 
 # ============================================================
-# FIGURA 10 — ESTABILIDADE TEMPORAL
+# FIGURA 06 — ESTABILIDADE TEMPORAL
 # ============================================================
 
-def figura_10_estabilidade(temporal):
+def figura_06(temporal):
 
     fig, axes = plt.subplots(
 
         1,
-
         3,
 
-        figsize=(13.5, 5),
+        figsize=(13, 4.5),
 
-        gridspec_kw={"wspace": 0.30},
+        layout="constrained",
 
     )
 
@@ -2702,23 +2264,25 @@ def figura_10_estabilidade(temporal):
 
         ["mae", "rmse", "r2"],
 
-        ["MAE", "RMSE", "R²"],
+        ["A. MAE", "B. RMSE", "C. R²"],
 
     ):
 
-        for modelo in ORDEM_MODELOS:
+        for modelo in MODELOS:
 
-            df = (
+            df = temporal[
 
-                temporal[
+                temporal["modelo"] == modelo
 
-                    temporal["modelo"] == modelo
+            ].sort_values("ano_alvo")
 
-                ]
+            destaque = modelo in {
 
-                .sort_values("ano_alvo")
+                "catboost",
 
-            )
+                "baseline",
+
+            }
 
             ax.plot(
 
@@ -2732,37 +2296,9 @@ def figura_10_estabilidade(temporal):
 
                 markersize=4,
 
-                linewidth=(
+                linewidth=2.5 if destaque else 1.2,
 
-                    2.6
-
-                    if modelo in [
-
-                        "catboost",
-
-                        "baseline",
-
-                    ]
-
-                    else 1.1
-
-                ),
-
-                alpha=(
-
-                    1
-
-                    if modelo in [
-
-                        "catboost",
-
-                        "baseline",
-
-                    ]
-
-                    else 0.70
-
-                ),
+                alpha=1 if destaque else 0.7,
 
                 linestyle=(
 
@@ -2774,7 +2310,7 @@ def figura_10_estabilidade(temporal):
 
                 ),
 
-                label=nome_modelo(modelo),
+                label=NOMES_MODELOS[modelo],
 
             )
 
@@ -2782,7 +2318,7 @@ def figura_10_estabilidade(temporal):
 
             2023.5,
 
-            2024.3,
+            2024.25,
 
             color=GRAY,
 
@@ -2803,41 +2339,36 @@ def figura_10_estabilidade(temporal):
         )
 
         ax.set_title(
-
             titulo,
-
             loc="left",
-
         )
 
-        ax.set_xticks(
+        ax.set_xticks([
 
-            [
+            2020,
+            2021,
+            2022,
+            2023,
+            2024,
 
-                2020,
-
-                2021,
-
-                2022,
-
-                2023,
-
-                2024,
-
-            ]
-
-        )
+        ])
 
         ax.set_xlabel("Ano-alvo")
 
-        eixo_decimal(ax)
+        eixo_decimal(
+
+            ax,
+
+            casas=2 if metrica == "r2" else 1,
+
+        )
 
         preparar_eixo(ax)
 
+    # Legenda comum, sem duplicacao por painel.
+
     handles, labels = (
-
         axes[0].get_legend_handles_labels()
-
     )
 
     fig.legend(
@@ -2846,9 +2377,7 @@ def figura_10_estabilidade(temporal):
 
         labels,
 
-        loc="lower center",
-
-        bbox_to_anchor=(0.5, 0.105),
+        loc="outside lower center",
 
         ncol=4,
 
@@ -2860,19 +2389,15 @@ def figura_10_estabilidade(temporal):
 
         fig,
 
-        "fig_10_estabilidade_temporal",
+        "fig_06_estabilidade_temporal",
 
-        "Estabilidade do desempenho ao longo do tempo",
+        "Estabilidade temporal do desempenho preditivo",
 
-        "Quatro validações temporais e retrospectivo de 2024",
+        (
 
-        nota=(
-
-            "A redução do erro acompanha mudanças na composição "
-
-            "etária e na exposição das coortes. "
-
-            "A área sombreada indica o retrospectivo."
+            "Área sombreada: retrospectivo de 2024. "
+            "A evolução dos erros também reflete mudanças "
+            "na composição etária e na exposição das coortes."
 
         ),
 
@@ -2880,499 +2405,10 @@ def figura_10_estabilidade(temporal):
 
 
 # ============================================================
-# FIGURA 11 — ABLACAO DE FEATURES
+# FIGURA 07 — QUANTIDADE OBSERVADA E PREVISTA
 # ============================================================
 
-def figura_11_ablacao(ablacao):
-
-    fig, axes = plt.subplots(
-
-        1,
-
-        2,
-
-        figsize=(11, 4.8),
-
-        gridspec_kw={"wspace": 0.27},
-
-    )
-
-    for ax, familia, titulo, cor in zip(
-
-        axes,
-
-        ["lineares", "binomial"],
-
-        ["Ridge", "Binomial regularizado"],
-
-        [BLUE, TEAL],
-
-    ):
-
-        df = ablacao[
-
-            ablacao["familia_ablacao"]
-
-            == familia
-
-        ].copy()
-
-        df["ordem"] = (
-
-            df["especificacao"]
-
-            .str.extract(r"(\d+)")[0]
-
-            .astype(int)
-
-        )
-
-        df = df.sort_values("ordem")
-
-        exigir(
-
-            len(df) > 0,
-
-            f"Ablacao ausente: {familia}",
-
-        )
-
-        ax.plot(
-
-            df["especificacao"],
-
-            df["mae_medio"],
-
-            color=cor,
-
-            marker="o",
-
-        )
-
-        ax.axhline(
-
-            3.564263690214786,
-
-            color=AMBER,
-
-            linestyle="--",
-
-            linewidth=1.4,
-
-            label="Baseline histórico",
-
-        )
-
-        ax.set_title(
-
-            titulo,
-
-            loc="left",
-
-        )
-
-        ax.set_ylabel(
-
-            "MAE médio (p.p.)"
-
-        )
-
-        ax.set_xlabel(
-
-            "Especificação de variáveis"
-
-        )
-
-        eixo_decimal(ax, casas=2)
-
-        preparar_eixo(ax)
-
-        ax.legend()
-
-    salvar_figura(
-
-        fig,
-
-        "fig_11_ablacao_features",
-
-        "Contribuição dos conjuntos de variáveis",
-
-        "Comparações com hiperparâmetros fixos",
-
-        nota=(
-
-            "Ablações descritivas dos modelos Ridge e binomial. "
-
-            "H4 e H5 corrigidos não são uma ablação isolada."
-
-        ),
-
-    )
-
-
-# ============================================================
-# FIGURA 12 — OBSERVADO VERSUS PREVISTO
-# ============================================================
-
-def figura_12_observado_previsto(base):
-
-    df = (
-
-        base
-
-        .filter(
-
-            pl.col("QT_PERMANENCIA") > 0
-
-        )
-
-        .select([
-
-            TARGET_TADA,
-
-            "tada_baseline",
-
-            "tada_catboost",
-
-        ])
-
-        .to_pandas()
-
-    )
-
-    fig, axes = plt.subplots(
-
-        1,
-
-        2,
-
-        figsize=(10.8, 5.2),
-
-        sharex=True,
-
-        sharey=True,
-
-        gridspec_kw={"wspace": 0.25},
-
-    )
-
-    for ax, modelo, titulo in zip(
-
-        axes,
-
-        ["baseline", "catboost"],
-
-        ["Baseline histórico", "CatBoost"],
-
-    ):
-
-        hb = ax.hexbin(
-
-            df[TARGET_TADA],
-
-            df[f"tada_{modelo}"],
-
-            gridsize=48,
-
-            extent=(0, 100, 0, 100),
-
-            mincnt=1,
-
-            bins="log",
-
-            cmap="Blues",
-
-        )
-
-        ax.plot(
-
-            [0, 100],
-
-            [0, 100],
-
-            color=AMBER,
-
-            linestyle="--",
-
-            linewidth=1.2,
-
-        )
-
-        ax.set_xlim(0, 100)
-
-        ax.set_ylim(0, 100)
-
-        ax.set_aspect(
-            "equal",
-            adjustable="box",
-        )
-
-        ax.set_title(
-
-            titulo,
-
-            loc="left",
-
-        )
-
-        ax.set_xlabel(
-
-            "TADA observada"
-
-        )
-
-        ax.set_ylabel(
-
-            "TADA prevista"
-
-        )
-
-        eixo_percentual(ax)
-
-        eixo_percentual(ax, "x")
-
-        preparar_eixo(ax)
-
-        cb = fig.colorbar(
-
-            hb,
-
-            ax=ax,
-
-            fraction=0.045,
-
-            pad=0.03,
-
-        )
-
-        cb.set_label(
-
-            "Trajetórias",
-
-            fontsize=8,
-
-        )
-
-    salvar_figura(
-
-        fig,
-
-        "fig_12_observado_previsto",
-
-        "Correspondência entre taxas observadas e previstas",
-
-        "Trajetórias expostas à desistência em 2024",
-
-        nota=(
-
-            "A densidade utiliza escala logarítmica. "
-
-            "A linha tracejada representa previsão perfeita."
-
-        ),
-
-    )
-
-
-# ============================================================
-# FIGURA 13 — CALIBRACAO
-# ============================================================
-
-def figura_13_calibracao(calibracao):
-
-    fig, axes = plt.subplots(
-
-        1,
-
-        2,
-
-        figsize=(11.2, 5.1),
-
-        gridspec_kw={"wspace": 0.30},
-
-    )
-
-    ax = axes[0]
-
-    ax.plot(
-
-        [0, 100],
-
-        [0, 100],
-
-        color=GRAY,
-
-        linestyle="--",
-
-        label="Calibração ideal",
-
-    )
-
-    for modelo in [
-
-        "baseline",
-
-        "h4",
-
-        "h5",
-
-        "arvore",
-
-        "catboost",
-
-    ]:
-
-        df = (
-
-            calibracao[
-
-                calibracao["modelo"] == modelo
-
-            ]
-
-            .sort_values("faixa")
-
-        )
-
-        ax.plot(
-
-            100 * df["risco_previsto"],
-
-            100 * df["risco_observado"],
-
-            color=CORES_MODELOS[modelo],
-
-            marker="o",
-
-            markersize=4,
-
-            label=nome_modelo(modelo),
-
-        )
-
-    ax.set_title(
-
-        "Curva de calibração",
-
-        loc="left",
-
-    )
-
-    ax.set_xlabel(
-
-        "Risco previsto"
-
-    )
-
-    ax.set_ylabel(
-
-        "Risco observado"
-
-    )
-
-    ax.set_xlim(0, 100)
-
-    ax.set_ylim(0, 100)
-
-    eixo_percentual(ax)
-
-    eixo_percentual(ax, "x")
-
-    preparar_eixo(ax)
-
-    ax.legend(
-        fontsize=8,
-        loc="upper left",
-    )
-
-    ax = axes[1]
-
-    df = calibracao[
-
-        calibracao["modelo"]
-
-        == MODELO_PRINCIPAL
-
-    ].sort_values("faixa")
-
-    labels = [
-
-        f"{int(a*100)}–{int(b*100)}%"
-
-        for a, b in zip(
-
-            df["limite_inferior"],
-
-            df["limite_superior"],
-
-        )
-
-    ]
-
-    ax.bar(
-
-        labels,
-
-        df["n_expostos"],
-
-        color=TEAL,
-
-        width=0.7,
-
-    )
-
-    ax.set_title(
-
-        "Exposição por faixa de risco — CatBoost",
-
-        loc="left",
-
-    )
-
-    ax.tick_params(
-
-        axis="x",
-
-        rotation=45,
-
-    )
-
-    ax.set_ylabel(
-
-        "Estudantes permanentes"
-
-    )
-
-    eixo_quantidade(ax)
-
-    preparar_eixo(ax)
-
-    salvar_figura(
-
-        fig,
-
-        "fig_13_calibracao_risco",
-
-        "Calibração das estimativas de risco",
-
-        "Risco observado e previsto ponderado pela exposição",
-
-        nota=(
-
-            "Faixas de risco calculadas sobre as trajetórias "
-
-            "expostas. Calibração não implica identificação causal."
-
-        ),
-
-    )
-
-
-# ============================================================
-# FIGURA 14 — CONTAGENS OBSERVADAS E PREVISTAS
-# ============================================================
-
-def figura_14_contagens(retro):
+def figura_07(retro):
 
     df = retro.sort_values(
 
@@ -3388,27 +2424,60 @@ def figura_14_contagens(retro):
 
     ].iloc[0]
 
-    fig, ax = plt.subplots(
+    exigir(
 
-        figsize=(9.7, 5.2)
+        np.allclose(
+
+            df["desistentes_observados"],
+
+            observado,
+
+        ),
+
+        "Contagens observadas divergentes entre modelos.",
 
     )
 
+    fig, axes = plt.subplots(
+
+        1,
+        2,
+
+        figsize=(12, 4.8),
+
+        sharey=True,
+
+        gridspec_kw={
+
+            "width_ratios": [1.3, 1],
+
+        },
+
+        layout="constrained",
+
+    )
+
+    y = np.arange(len(df))
+
+    cores = [
+
+        CORES_MODELOS[m]
+
+        for m in df["modelo"]
+
+    ]
+
+    ax = axes[0]
+
     barras = ax.barh(
 
-        df["modelo"].map(nome_modelo),
+        y,
 
         df["desistentes_previstos"],
 
-        color=[
+        color=cores,
 
-            CORES_MODELOS[m]
-
-            for m in df["modelo"]
-
-        ],
-
-        height=0.62,
+        height=0.64,
 
     )
 
@@ -3418,17 +2487,11 @@ def figura_14_contagens(retro):
 
         color=NAVY,
 
-        linewidth=2,
-
         linestyle="--",
 
-        label=(
+        linewidth=1.7,
 
-            "Observado: "
-
-            + fmt_num(observado)
-
-        ),
+        label=f"Observado: {fmt_num(observado)}",
 
     )
 
@@ -3444,9 +2507,25 @@ def figura_14_contagens(retro):
 
         ],
 
-        padding=5,
+        fontsize=8,
 
-        fontsize=9,
+        padding=4,
+
+    )
+
+    ax.set_yticks(
+
+        y,
+
+        df["modelo"].map(NOMES_MODELOS),
+
+    )
+
+    ax.set_title(
+
+        "A. Quantidade prevista",
+
+        loc="left",
 
     )
 
@@ -3460,254 +2539,102 @@ def figura_14_contagens(retro):
 
             df["desistentes_previstos"].max(),
 
-        ) * 1.23,
+        ) * 1.27,
 
+    )
+
+    eixo_contagem(
+        ax,
+        "x",
+    )
+
+    preparar_eixo(
+        ax,
+        "x",
     )
 
     ax.legend(
         loc="lower right",
+        fontsize=8,
     )
 
-    eixo_quantidade(ax, "x")
+    ax = axes[1]
 
-    preparar_eixo(ax, "x")
-
-    ax.set_xlabel(
-
-        "Quantidade de desistentes"
-
-    )
-
-    fig.subplots_adjust(
-        left=0.22,
-    )
-
-    salvar_figura(
-
-        fig,
-
-        "fig_14_desistentes_observados_previstos",
-
-        "Quantidade agregada de desistentes",
-
-        "Comparação retrospectiva de 2024",
-
-        nota=(
-
-            "As contagens previstas são expectativas, "
-
-            "não identificações individuais de estudantes."
-
-        ),
-
-    )
-
-
-# ============================================================
-# BLOCO C
-# APLICABILIDADE, EQUIDADE E LIMITACOES
-# ============================================================
-
-# ============================================================
-# UTILITARIO — ERROS POR GRUPO
-# ============================================================
-
-def painel_erros_grupos(
-
-    ax,
-
-    equidade,
-
-    dimensao,
-
-    mapa=None,
-
-    titulo=None,
-
-):
-
-    df = equidade[
-
-        (
-
-            equidade["dimensao"] == dimensao
-
-        )
-
-        & equidade["modelo"].isin([
-
-            "baseline",
-
-            "catboost",
-
-        ])
-
-        & (
-
-            equidade["n_expostos"] >= MIN_GRUPO
-
-        )
-
-    ].copy()
-
-    if mapa is not None:
-
-        df["rotulo"] = rotular_serie(
-
-            df["grupo"],
-
-            mapa,
-
-        )
-
-    else:
-
-        df["rotulo"] = df["grupo"].astype(str)
-
-    piv = df.pivot(
-
-        index="rotulo",
-
-        columns="modelo",
-
-        values="mae_expostos",
-
-    )
-
-    piv = piv.sort_values(
-
-        "catboost",
-
-        ascending=True,
-
-    )
-
-    y = np.arange(len(piv))
-
-    ax.barh(
-
-        y + 0.17,
-
-        piv["baseline"],
-
-        height=0.29,
-
-        color=AMBER,
-
-        alpha=0.78,
-
-        label="Baseline",
-
-    )
-
-    ax.barh(
-
-        y - 0.17,
-
-        piv["catboost"],
-
-        height=0.29,
-
-        color=TEAL,
-
-        label="CatBoost",
-
-    )
-
-    ax.set_yticks(
+    barras = ax.barh(
 
         y,
 
-        piv.index,
+        df["vies_pct_desistentes"],
+
+        color=[
+
+            AMBER if v < 0 else BLUE
+
+            for v in df["vies_pct_desistentes"]
+
+        ],
+
+        height=0.64,
 
     )
 
-    if titulo:
+    ax.axvline(
+        0,
+        color=NAVY,
+        linewidth=1,
+    )
 
-        ax.set_title(
+    ax.bar_label(
 
-            titulo,
+        barras,
 
-            loc="left",
+        labels=[
 
-        )
+            fmt_pct(v)
 
-    ax.set_xlabel(
+            for v in df["vies_pct_desistentes"]
 
-        "MAE entre expostos (p.p.)"
+        ],
+
+        padding=4,
+
+        fontsize=8,
 
     )
 
-    eixo_decimal(
+    ax.margins(x=0.28)
 
+    ax.set_title(
+
+        "B. Viés agregado",
+
+        loc="left",
+
+    )
+
+    eixo_pct(
         ax,
-
         "x",
-
-        1,
-
     )
 
     preparar_eixo(
-
         ax,
-
         "x",
-
-    )
-
-
-# ============================================================
-# FIGURA 15 — ERROS REGIONAIS
-# ============================================================
-
-def figura_15_erros_regiao(equidade):
-
-    fig, ax = plt.subplots(
-
-        figsize=(9.6, 4.8)
-
-    )
-
-    painel_erros_grupos(
-
-        ax,
-
-        equidade,
-
-        "CO_REGIAO",
-
-        REGIOES,
-
-        "Grandes regiões",
-
-    )
-
-    ax.legend(
-
-        loc="lower right"
-
-    )
-
-    fig.subplots_adjust(
-        left=0.23
     )
 
     salvar_figura(
 
         fig,
 
-        "fig_15_erros_por_regiao",
+        "fig_07_desistentes_previstos",
 
-        "Heterogeneidade geográfica dos erros preditivos",
+        "Quantidade observada e prevista de desistentes",
 
-        "Comparação entre CatBoost e baseline em 2024",
+        (
 
-        nota=(
-
-            "Apenas grupos com pelo menos 30 trajetórias expostas. "
-
-            "Diferenças descritivas, sem interpretação causal."
+            "Retrospectivo de 2024. "
+            "Valores negativos indicam subestimação "
+            "da quantidade agregada."
 
         ),
 
@@ -3715,60 +2642,236 @@ def figura_15_erros_regiao(equidade):
 
 
 # ============================================================
-# FIGURA 16 — MODALIDADE E CATEGORIA ADMINISTRATIVA
+# BLOCO C — APLICABILIDADE E LIMITACOES
 # ============================================================
 
-def figura_16_erros_institucionais(equidade):
+# ============================================================
+# FIGURA 08 — HETEROGENEIDADE DOS ERROS
+# ============================================================
+
+def figura_08(equidade):
+
+    dimensoes = [
+
+        (
+            "CO_REGIAO",
+            REGIOES,
+            "A. Grande região",
+        ),
+
+        (
+            "TP_MODALIDADE_ENSINO",
+            MODALIDADES,
+            "B. Modalidade de ensino",
+        ),
+
+        (
+            "idade_coorte",
+            None,
+            "C. Idade da coorte no ano-alvo",
+        ),
+
+        (
+            "porte_coorte",
+            None,
+            "D. Número original de ingressantes",
+        ),
+
+    ]
 
     fig, axes = plt.subplots(
 
-        1,
-
+        2,
         2,
 
-        figsize=(13, 5.8),
+        figsize=(12.5, 7.3),
 
-        gridspec_kw={
-
-            "width_ratios": [1, 1.5],
-
-            "wspace": 0.65,
-
-        },
+        layout="constrained",
 
     )
 
-    painel_erros_grupos(
+    for ax, (dimensao, mapa, titulo) in zip(
 
-        axes[0],
+        axes.flat,
 
-        equidade,
+        dimensoes,
 
-        "TP_MODALIDADE_ENSINO",
+    ):
 
-        MODALIDADES,
+        df = equidade[
 
-        "Modalidade de ensino",
+            (
 
-    )
+                equidade["dimensao"] == dimensao
 
-    painel_erros_grupos(
+            )
 
-        axes[1],
+            & equidade["modelo"].isin([
 
-        equidade,
+                "baseline",
 
-        "TP_CATEGORIA_ADMINISTRATIVA",
+                "catboost",
 
-        CATEGORIAS_ADMINISTRATIVAS,
+            ])
 
-        "Categoria administrativa",
+            & (
 
-    )
+                equidade["n_expostos"] >= MIN_GRUPO
+
+            )
+
+        ].copy()
+
+        if mapa is not None:
+
+            df["rotulo"] = rotular_serie(
+
+                df["grupo"],
+
+                mapa,
+
+            )
+
+        elif dimensao == "idade_coorte":
+
+            df["rotulo"] = (
+
+                pd.to_numeric(
+
+                    df["grupo"],
+
+                    errors="coerce",
+
+                ) + 1
+
+            )
+
+        else:
+
+            df["rotulo"] = df["grupo"].astype(str)
+
+        exigir(
+
+            not df.duplicated([
+
+                "rotulo",
+
+                "modelo",
+
+            ]).any(),
+
+            f"Rotulos duplicados em {dimensao}.",
+
+        )
+
+        piv = df.pivot(
+
+            index="rotulo",
+
+            columns="modelo",
+
+            values="mae_expostos",
+
+        )
+
+        exigir(
+
+            {"baseline", "catboost"}.issubset(
+
+                piv.columns
+
+            ),
+
+            f"Comparacao incompleta em {dimensao}.",
+
+        )
+
+        if dimensao == "idade_coorte":
+
+            piv = piv.sort_index()
+
+        elif dimensao == "porte_coorte":
+
+            ordem = [
+
+                g for g in ORDEM_PORTES
+
+                if g in piv.index
+
+            ]
+
+            piv = piv.reindex(ordem)
+
+        else:
+
+            piv = piv.sort_values("catboost")
+
+        y = np.arange(len(piv))
+
+        ax.barh(
+
+            y + 0.17,
+
+            piv["baseline"],
+
+            height=0.30,
+
+            color=AMBER,
+
+            label="Baseline",
+
+        )
+
+        ax.barh(
+
+            y - 0.17,
+
+            piv["catboost"],
+
+            height=0.30,
+
+            color=TEAL,
+
+            label="CatBoost",
+
+        )
+
+        rotulos = [
+
+            fmt_num(v)
+
+            if dimensao == "idade_coorte"
+
+            else str(v)
+
+            for v in piv.index
+
+        ]
+
+        ax.set_yticks(y, rotulos)
+
+        ax.set_title(
+            titulo,
+            loc="left",
+        )
+
+        ax.set_xlabel(
+            "MAE entre expostos (p.p.)"
+        )
+
+        eixo_decimal(
+            ax,
+            "x",
+        )
+
+        preparar_eixo(
+            ax,
+            "x",
+        )
 
     handles, labels = (
 
-        axes[0].get_legend_handles_labels()
+        axes[0, 0].get_legend_handles_labels()
 
     )
 
@@ -3778,33 +2881,26 @@ def figura_16_erros_institucionais(equidade):
 
         labels,
 
-        loc="lower center",
-
-        bbox_to_anchor=(0.5, 0.11),
+        loc="outside lower center",
 
         ncol=2,
 
     )
 
-    fig.subplots_adjust(
-        left=0.15
-    )
-
     salvar_figura(
 
         fig,
 
-        "fig_16_erros_modalidade_categoria",
+        "fig_08_heterogeneidade_erros",
 
-        "Erros preditivos em diferentes contextos institucionais",
+        "Heterogeneidade dos erros de previsão",
 
-        "MAE entre as trajetórias expostas em 2024",
+        (
 
-        nota=(
-
-            "Grupos com pelo menos 30 trajetórias expostas. "
-
-            "Categorias não são agregadas arbitrariamente."
+            "Trajetórias expostas em 2024. "
+            "Grupos com menos de 30 trajetórias expostas "
+            "não são representados. "
+            "Diferenças descritivas, sem interpretação causal."
 
         ),
 
@@ -3812,476 +2908,18 @@ def figura_16_erros_institucionais(equidade):
 
 
 # ============================================================
-# FIGURA 17 — IDADE E PORTE DA COORTE
+# FIGURA 09 — CURVAS DE ABRANGENCIA
 # ============================================================
 
-def figura_17_erros_idade_porte(equidade):
+def figura_09(base, operacao):
 
-    fig, axes = plt.subplots(
-
-        1,
-
-        2,
-
-        figsize=(11.6, 4.8),
-
-        gridspec_kw={"wspace": 0.28},
-
-    )
-
-    ax = axes[0]
-
-    for modelo in [
+    modelos = [
 
         "baseline",
 
         "catboost",
 
-        "h4",
-
-        "h5",
-
-    ]:
-
-        df = equidade[
-
-            (
-
-                equidade["dimensao"]
-
-                == "idade_coorte"
-
-            )
-
-            & (
-
-                equidade["modelo"]
-
-                == modelo
-
-            )
-
-            & (
-
-                equidade["n_expostos"]
-
-                >= MIN_GRUPO
-
-            )
-
-        ].copy()
-
-        df["idade"] = (
-
-            pd.to_numeric(
-
-                df["grupo"],
-
-                errors="coerce",
-
-            ) + 1
-
-        )
-
-        df = df.sort_values("idade")
-
-        ax.plot(
-
-            df["idade"],
-
-            df["mae_expostos"],
-
-            color=CORES_MODELOS[modelo],
-
-            marker="o",
-
-            label=nome_modelo(modelo),
-
-        )
-
-    ax.set_title(
-
-        "Idade da coorte no ano-alvo",
-
-        loc="left",
-
-    )
-
-    ax.set_xlabel("Idade")
-
-    ax.set_ylabel("MAE entre expostos (p.p.)")
-
-    eixo_decimal(ax)
-
-    preparar_eixo(ax)
-
-    ax.legend(fontsize=8)
-
-    ax = axes[1]
-
-    ordem = [
-
-        "1-10",
-
-        "11-30",
-
-        "31-100",
-
-        "101-300",
-
-        "301+",
-
-    ]
-
-    for modelo in [
-
-        "baseline",
-
-        "catboost",
-
-    ]:
-
-        df = equidade[
-
-            (
-
-                equidade["dimensao"]
-
-                == "porte_coorte"
-
-            )
-
-            & (
-
-                equidade["modelo"]
-
-                == modelo
-
-            )
-
-        ].copy()
-
-        df = (
-
-            df.set_index("grupo")
-
-            .reindex(ordem)
-
-        )
-
-        ax.plot(
-
-            ordem,
-
-            df["mae_expostos"],
-
-            marker="o",
-
-            color=CORES_MODELOS[modelo],
-
-            label=nome_modelo(modelo),
-
-        )
-
-    ax.set_title(
-
-        "Porte original da coorte",
-
-        loc="left",
-
-    )
-
-    ax.set_xlabel(
-
-        "Número de ingressantes"
-
-    )
-
-    eixo_decimal(ax)
-
-    preparar_eixo(ax)
-
-    ax.legend(fontsize=8)
-
-    salvar_figura(
-
-        fig,
-
-        "fig_17_erros_idade_porte",
-
-        "Erros segundo a idade e o porte das coortes",
-
-        "Trajetórias expostas em 2024",
-
-        nota=(
-
-            "O porte é definido pelo número original de ingressantes, "
-
-            "e não pela quantidade de estudantes permanentes."
-
-        ),
-
-    )
-
-
-# ============================================================
-# FIGURA 18 — DISTRIBUICAO DOS ERROS
-# ============================================================
-
-def figura_18_distribuicao_erros(base):
-
-    df = (
-
-        base
-
-        .filter(
-
-            pl.col("QT_PERMANENCIA") > 0
-
-        )
-
-        .select([
-
-            f"erro_{m}"
-
-            for m in ORDEM_MODELOS
-
-        ])
-
-        .to_pandas()
-
-    )
-
-    fig, axes = plt.subplots(
-
-        1,
-
-        2,
-
-        figsize=(12.3, 5),
-
-        gridspec_kw={"wspace": 0.42},
-
-    )
-
-    ax = axes[0]
-
-    dados = [
-
-        df[f"erro_{m}"].to_numpy()
-
-        for m in ORDEM_MODELOS
-
-    ]
-
-    bp = ax.boxplot(
-
-        dados,
-
-        vert=False,
-
-        patch_artist=True,
-
-        showfliers=False,
-
-        whis=[5, 95],
-
-        medianprops={
-
-            "color": NAVY,
-
-            "linewidth": 1.5,
-
-        },
-
-    )
-
-    for caixa, modelo in zip(
-
-        bp["boxes"],
-
-        ORDEM_MODELOS,
-
-    ):
-
-        caixa.set_facecolor(
-
-            CORES_MODELOS[modelo]
-
-        )
-
-        caixa.set_alpha(0.7)
-
-    ax.set_yticks(
-
-        np.arange(
-
-            1,
-
-            len(ORDEM_MODELOS) + 1,
-
-        ),
-
-        [
-
-            nome_modelo(m)
-
-            for m in ORDEM_MODELOS
-
-        ],
-
-    )
-
-    ax.axvline(
-
-        0,
-
-        color=NAVY,
-
-        linestyle="--",
-
-        linewidth=1,
-
-    )
-
-    ax.set_title(
-
-        "Distribuição dos resíduos",
-
-        loc="left",
-
-    )
-
-    ax.set_xlabel(
-
-        "Previsão − observado (p.p.)"
-
-    )
-
-    preparar_eixo(ax, "x")
-
-    ax = axes[1]
-
-    for modelo in [
-
-        "baseline",
-
-        "catboost",
-
-        "h4",
-
-        "h5",
-
-    ]:
-
-        erros = np.sort(
-
-            np.abs(
-
-                df[f"erro_{modelo}"]
-
-                .to_numpy()
-
-            )
-
-        )
-
-        acumulada = (
-
-            100
-
-            * np.arange(
-
-                1,
-
-                len(erros) + 1,
-
-            )
-
-            / len(erros)
-
-        )
-
-        ax.plot(
-
-            erros,
-
-            acumulada,
-
-            color=CORES_MODELOS[modelo],
-
-            label=nome_modelo(modelo),
-
-        )
-
-    ax.set_xlim(0, 30)
-
-    ax.set_ylim(0, 100)
-
-    ax.set_title(
-
-        "Distribuição acumulada do erro absoluto",
-
-        loc="left",
-
-    )
-
-    ax.set_xlabel("Erro absoluto (p.p.)")
-
-    ax.set_ylabel("Trajetórias")
-
-    eixo_percentual(ax)
-
-    preparar_eixo(ax)
-
-    ax.legend(fontsize=8)
-
-    fig.subplots_adjust(
-        left=0.17
-    )
-
-    salvar_figura(
-
-        fig,
-
-        "fig_18_distribuicao_erros",
-
-        "Distribuição dos erros de previsão",
-
-        "Diagnóstico entre as trajetórias expostas",
-
-        nota=(
-
-            "Boxplots: extremos nos percentis 5 e 95. "
-
-            "O painel acumulado exibe erros de até 30 pontos percentuais."
-
-        ),
-
-    )
-
-
-# ============================================================
-# FIGURA 19 — CURVAS DE ABRANGENCIA
-# ============================================================
-
-def figura_19_curvas_abrangencia(base):
-
-    colunas = [
-
-        *KEYS,
-
-        "QT_PERMANENCIA",
-
-        TARGET_D,
-
-        *[
-
-            f"desistentes_{m}"
-
-            for m in ORDEM_MODELOS
-
-        ],
+        "arvore",
 
     ]
 
@@ -4297,25 +2935,45 @@ def figura_19_curvas_abrangencia(base):
 
         .sort(KEYS)
 
-        .select(colunas)
+        .select([
+
+            TARGET_D,
+
+            *[
+
+                f"desistentes_{m}"
+
+                for m in modelos
+
+            ],
+
+        ])
 
         .to_pandas()
 
     )
 
-    observado = df[TARGET_D].to_numpy()
-
-    total = observado.sum()
+    observado = df[TARGET_D].to_numpy(
+        dtype=np.float64
+    )
 
     n = len(df)
 
-    capacidades = np.arange(
+    total = observado.sum()
 
+    exigir(
+        total > 0,
+        "Nenhum desistente no retrospectivo.",
+    )
+
+    # Curva completa com capacidades de 1 a 100%.
+
+    pct_capacidades = np.arange(
         1,
-
         101,
+    )
 
-    ) / 100
+    capacidades = pct_capacidades / 100
 
     k = np.ceil(
 
@@ -4323,33 +2981,39 @@ def figura_19_curvas_abrangencia(base):
 
     ).astype(int)
 
-    fig, ax = plt.subplots(
+    k = np.minimum(
+        k,
+        n,
+    )
 
-        figsize=(9.7, 5.1)
+    fig, axes = plt.subplots(
+
+        1,
+        2,
+
+        figsize=(11.8, 4.6),
+
+        layout="constrained",
 
     )
 
     registros = []
 
-    for modelo in [
-
-        "baseline",
-
-        "arvore",
-
-        "catboost",
-
-        "h4",
-
-        "h5",
-
-    ]:
+    for modelo in modelos:
 
         score = df[
 
             f"desistentes_{modelo}"
 
         ].to_numpy()
+
+        exigir(
+
+            np.isfinite(score).all(),
+
+            f"Score invalido: {modelo}",
+
+        )
 
         ordem = np.argsort(
 
@@ -4375,27 +3039,99 @@ def figura_19_curvas_abrangencia(base):
 
         )
 
-        ax.plot(
+        # Auditoria das capacidades ja calculadas
+        # pelo script 30.
 
-            np.r_[0, capacidades * 100],
+        for capacidade in CAPACIDADES:
 
-            np.r_[0, abrangencia],
+            ref = operacao[
 
-            color=CORES_MODELOS[modelo],
+                (
 
-            linewidth=(
+                    operacao["modelo"] == modelo
 
-                2.8
+                )
 
-                if modelo == "catboost"
+                & (
 
-                else 1.4
+                    operacao["criterio"] == "contagem"
 
-            ),
+                )
 
-            label=nome_modelo(modelo),
+                & np.isclose(
 
-        )
+                    operacao["fracao_capacidade"],
+
+                    capacidade,
+
+                )
+
+            ]
+
+            exigir(
+
+                len(ref) == 1,
+
+                "Referencia operacional nao encontrada.",
+
+            )
+
+            idx = int(
+                round(capacidade * 100)
+            ) - 1
+
+            exigir(
+
+                int(ref.iloc[0]["k_trajetorias"])
+                == k[idx],
+
+                "Capacidade divergente do script 30.",
+
+            )
+
+            exigir(
+
+                np.isclose(
+
+                    abrangencia[idx],
+
+                    ref.iloc[0][
+                        "pct_desistentes_observados"
+                    ],
+
+                    atol=1e-6,
+
+                    rtol=0,
+
+                ),
+
+                f"Abrangencia divergente: {modelo}",
+
+            )
+
+        for ax in axes:
+
+            ax.plot(
+
+                np.r_[0, pct_capacidades],
+
+                np.r_[0, abrangencia],
+
+                color=CORES_MODELOS[modelo],
+
+                linewidth=(
+
+                    2.6
+
+                    if modelo == "catboost"
+
+                    else 1.8
+
+                ),
+
+                label=NOMES_MODELOS[modelo],
+
+            )
 
         registros.extend([
 
@@ -4403,20 +3139,17 @@ def figura_19_curvas_abrangencia(base):
 
                 "modelo": modelo,
 
-                "capacidade_pct":
-                    c * 100,
+                "capacidade_pct": int(c),
 
-                "k":
-                    int(kk),
+                "k": int(kk),
 
-                "abrangencia_pct":
-                    a,
+                "abrangencia_pct": float(a),
 
             }
 
             for c, kk, a in zip(
 
-                capacidades,
+                pct_capacidades,
 
                 k,
 
@@ -4426,7 +3159,10 @@ def figura_19_curvas_abrangencia(base):
 
         ])
 
-    ordem_oracle = np.argsort(
+    # Limite teorico retrospectivo.
+    # Nao constitui regra operacional.
+
+    ordem_ideal = np.argsort(
 
         -observado,
 
@@ -4434,13 +3170,13 @@ def figura_19_curvas_abrangencia(base):
 
     )
 
-    oracle = (
+    ideal = (
 
         100
 
         * np.cumsum(
 
-            observado[ordem_oracle]
+            observado[ordem_ideal]
 
         )[k - 1]
 
@@ -4448,244 +3184,90 @@ def figura_19_curvas_abrangencia(base):
 
     )
 
-    ax.plot(
+    for ax in axes:
 
-        np.r_[0, capacidades * 100],
+        ax.plot(
 
-        np.r_[0, oracle],
+            np.r_[0, pct_capacidades],
 
-        color=NAVY,
+            np.r_[0, ideal],
 
-        linestyle=":",
+            color=NAVY,
 
-        label="Limite retrospectivo ideal",
+            linestyle=":",
 
-    )
+            linewidth=1.5,
 
-    ax.plot(
-
-        [0, 100],
-
-        [0, 100],
-
-        color=GRAY,
-
-        linestyle="--",
-
-        label="Referência aleatória esperada",
-
-    )
-
-    ax.set_xlim(0, 100)
-
-    ax.set_ylim(0, 102)
-
-    ax.set_xlabel(
-
-        "Trajetórias expostas priorizadas"
-
-    )
-
-    ax.set_ylabel(
-
-        "Desistentes observados abrangidos"
-
-    )
-
-    eixo_percentual(ax)
-
-    eixo_percentual(ax, "x")
-
-    preparar_eixo(ax)
-
-    ax.legend(
-
-        loc="lower right",
-
-        fontsize=8,
-
-    )
-
-    salvar_tabela(
-
-        pd.DataFrame(registros),
-
-        "19_curvas_abrangencia.csv",
-
-    )
-
-    salvar_figura(
-
-        fig,
-
-        "fig_19_curvas_abrangencia",
-
-        "Abrangência do acompanhamento acadêmico",
-
-        "Priorização pela quantidade esperada de desistentes",
-
-        nota=(
-
-            "Avaliação retrospectiva de 2024. "
-
-            "Desistentes abrangidos não equivalem a desistências evitadas."
-
-        ),
-
-    )
-
-
-# ============================================================
-# FIGURA 20 — CRITERIOS DE PRIORIZACAO
-# ============================================================
-
-def figura_20_criterios(operacao):
-
-    df = operacao[
-
-        operacao["modelo"].isin([
-
-            "baseline",
-
-            "catboost",
-
-            "arvore",
-
-        ])
-
-    ].copy()
-
-    capacidades = [
-
-        0.01,
-
-        0.05,
-
-        0.10,
-
-        0.20,
-
-    ]
-
-    fig, axes = plt.subplots(
-
-        1,
-
-        3,
-
-        figsize=(13.5, 4.8),
-
-        sharey=True,
-
-        gridspec_kw={"wspace": 0.22},
-
-    )
-
-    x = np.arange(
-
-        len(capacidades)
-
-    )
-
-    for ax, criterio in zip(
-
-        axes,
-
-        ["tada", "risco", "contagem"],
-
-    ):
-
-        for i, modelo in enumerate([
-
-            "baseline",
-
-            "catboost",
-
-            "arvore",
-
-        ]):
-
-            g = (
-
-                df[
-
-                    (
-
-                        df["modelo"]
-
-                        == modelo
-
-                    )
-
-                    & (
-
-                        df["criterio"]
-
-                        == criterio
-
-                    )
-
-                ]
-
-                .set_index(
-
-                    "fracao_capacidade"
-
-                )
-
-                .reindex(capacidades)
-
-            )
-
-            ax.bar(
-
-                x + (i - 1) * 0.23,
-
-                g["pct_desistentes_observados"],
-
-                width=0.22,
-
-                color=CORES_MODELOS[modelo],
-
-                label=nome_modelo(modelo),
-
-            )
-
-        ax.set_title(
-
-            NOMES_CRITERIOS[criterio],
-
-            loc="left",
+            label="Limite retrospectivo ideal",
 
         )
 
-        ax.set_xticks(
+        ax.plot(
 
-            x,
+            [0, 100],
 
-            [
+            [0, 100],
 
-                fmt_pct(100*c, 0)
+            color=GRAY,
 
-                for c in capacidades
+            linestyle="--",
 
-            ],
+            linewidth=1.2,
+
+            label="Referência aleatória esperada",
 
         )
 
         ax.set_xlabel(
 
-            "Capacidade de monitoramento"
+            "Trajetórias expostas priorizadas"
 
         )
 
-        eixo_percentual(ax)
+        ax.set_ylabel(
+
+            "Desistentes observados abrangidos"
+
+        )
+
+        eixo_pct(ax)
+
+        eixo_pct(
+            ax,
+            "x",
+        )
 
         preparar_eixo(ax)
 
-    axes[0].set_ylabel(
+        ax.set_ylim(0, 102)
 
-        "Desistentes observados abrangidos"
+    axes[0].set_xlim(0, 100)
+
+    axes[0].set_title(
+
+        "A. Curva completa",
+
+        loc="left",
+
+    )
+
+    axes[1].set_xlim(0, 20)
+
+    axes[1].set_xticks([
+
+        0,
+        5,
+        10,
+        15,
+        20,
+
+    ])
+
+    axes[1].set_title(
+
+        "B. Capacidades de até 20%",
+
+        loc="left",
 
     )
 
@@ -4701,11 +3283,19 @@ def figura_20_criterios(operacao):
 
         labels,
 
-        loc="lower center",
-
-        bbox_to_anchor=(0.5, 0.10),
+        loc="outside lower center",
 
         ncol=3,
+
+        fontsize=8,
+
+    )
+
+    salvar_tabela(
+
+        pd.DataFrame(registros),
+
+        "09_curvas_abrangencia.csv",
 
     )
 
@@ -4713,17 +3303,15 @@ def figura_20_criterios(operacao):
 
         fig,
 
-        "fig_20_criterios_priorizacao",
+        "fig_09_curvas_abrangencia",
 
-        "O critério de priorização modifica a abrangência",
+        "Abrangência potencial do acompanhamento acadêmico",
 
-        "Comparação de estratégias sob capacidades constantes",
+        (
 
-        nota=(
-
-            "Retrospectivo de 2024. A capacidade representa "
-
-            "o número de trajetórias, não o custo efetivo das intervenções."
+            "Priorização pela quantidade esperada de desistentes. "
+            "Retrospectivo de 2024. "
+            "Abrangência não equivale a desistências evitadas."
 
         ),
 
@@ -4731,88 +3319,128 @@ def figura_20_criterios(operacao):
 
 
 # ============================================================
-# FIGURA 21 — GANHO OPERACIONAL
+# FIGURA 10 — CRITERIOS E GANHO OPERACIONAL
 # ============================================================
 
-def figura_21_ganho_operacional(operacao):
+def figura_10(operacao):
 
     df = operacao[
 
-        operacao["modelo"]
-
-        == MODELO_PRINCIPAL
+        operacao["modelo"] == MODELO_PRINCIPAL
 
     ].copy()
 
-    capacidades = [
+    exigir(
 
-        0.01,
+        len(df) == 12,
 
-        0.05,
-
-        0.10,
-
-        0.20,
-
-    ]
-
-    fig, ax = plt.subplots(
-
-        figsize=(9.8, 5)
+        "Cenarios do CatBoost incompletos.",
 
     )
 
-    x = np.arange(
+    fig, axes = plt.subplots(
 
-        len(capacidades)
+        1,
+        2,
+
+        figsize=(12.5, 4.8),
+
+        layout="constrained",
 
     )
 
-    for i, criterio in enumerate([
+    x = np.arange(len(CAPACIDADES))
 
-        "tada",
+    largura = 0.24
 
-        "risco",
-
-        "contagem",
-
-    ]):
+    for i, criterio in enumerate(CRITERIOS):
 
         g = (
 
             df[
 
-                df["criterio"]
-
-                == criterio
+                df["criterio"] == criterio
 
             ]
 
-            .set_index(
+            .set_index("fracao_capacidade")
 
-                "fracao_capacidade"
-
-            )
-
-            .reindex(capacidades)
+            .reindex(CAPACIDADES)
 
         )
 
-        barras = ax.bar(
+        exigir(
 
-            x + (i-1)*0.23,
+            g["pct_desistentes_observados"].notna().all(),
+
+            f"Criterio incompleto: {criterio}",
+
+        )
+
+        posicao = (
+
+            x
+
+            + (i - 1) * largura
+
+        )
+
+        cor = CORES_CRITERIOS[criterio]
+
+        nome = NOMES_CRITERIOS[criterio]
+
+        # Painel A: abrangencia absoluta.
+
+        barras = axes[0].bar(
+
+            posicao,
+
+            g["pct_desistentes_observados"],
+
+            width=largura * 0.93,
+
+            color=cor,
+
+            label=nome,
+
+        )
+
+        axes[0].bar_label(
+
+            barras,
+
+            labels=[
+
+                fmt_pct(v, 0)
+
+                for v in g["pct_desistentes_observados"]
+
+            ],
+
+            fontsize=7,
+
+            padding=3,
+
+        )
+
+        # Painel B: ganho em comparacao justa,
+        # mesmo criterio e mesma capacidade.
+
+        barras = axes[1].bar(
+
+            posicao,
 
             g["ganho_desistentes_abrangidos"],
 
-            width=0.22,
+            width=largura * 0.93,
 
-            color=CORES_CRITERIOS[criterio],
+            color=cor,
 
-            label=NOMES_CRITERIOS[criterio],
+            label=nome,
 
         )
 
-        ax.bar_label(
+        axes[1].bar_label(
 
             barras,
 
@@ -4820,21 +3448,49 @@ def figura_21_ganho_operacional(operacao):
 
                 fmt_num(v)
 
-                for v in g[
-
-                    "ganho_desistentes_abrangidos"
-
-                ]
+                for v in g["ganho_desistentes_abrangidos"]
 
             ],
 
-            padding=3,
+            fontsize=7,
 
-            fontsize=8,
+            padding=3,
 
         )
 
-    ax.axhline(
+    axes[0].set_title(
+
+        "A. Abrangência do CatBoost",
+
+        loc="left",
+
+    )
+
+    axes[0].set_ylabel(
+
+        "Desistentes observados abrangidos"
+
+    )
+
+    eixo_pct(axes[0])
+
+    axes[0].set_ylim(0, 110)
+
+    axes[1].set_title(
+
+        "B. Ganho frente ao baseline",
+
+        loc="left",
+
+    )
+
+    axes[1].set_ylabel(
+
+        "Diferença de desistentes abrangidos"
+
+    )
+
+    axes[1].axhline(
 
         0,
 
@@ -4844,387 +3500,59 @@ def figura_21_ganho_operacional(operacao):
 
     )
 
-    ax.set_xticks(
+    eixo_contagem(axes[1])
 
-        x,
+    axes[1].margins(y=0.22)
 
-        [
+    for ax in axes:
 
-            fmt_pct(100*c, 0)
+        ax.set_xticks(
 
-            for c in capacidades
+            x,
 
-        ],
+            [
+
+                fmt_pct(c * 100, 0)
+
+                for c in CAPACIDADES
+
+            ],
+
+        )
+
+        ax.set_xlabel(
+
+            "Capacidade de monitoramento"
+
+        )
+
+        preparar_eixo(ax)
+
+    handles, labels = (
+
+        axes[0].get_legend_handles_labels()
 
     )
 
-    ax.set_xlabel(
+    fig.legend(
 
-        "Capacidade de monitoramento"
+        handles,
 
-    )
+        labels,
 
-    ax.set_ylabel(
+        loc="outside lower center",
 
-        "Diferença de desistentes abrangidos"
-
-    )
-
-    eixo_quantidade(ax)
-
-    preparar_eixo(ax)
-
-    ax.margins(y=0.23)
-
-    ax.legend(
-
-        loc="best",
+        ncol=3,
 
         fontsize=8,
 
     )
 
-    salvar_figura(
-
-        fig,
-
-        "fig_21_ganho_operacional_baseline",
-
-        "Ganho operacional do CatBoost frente ao baseline",
-
-        "Mesmo critério de priorização e mesma capacidade",
-
-        nota=(
-
-            "Valores positivos indicam mais desistentes observados "
-
-            "nas trajetórias selecionadas. Valores negativos "
-
-            "indicam desempenho inferior ao baseline."
-
-        ),
-
-    )
-
-
-# ============================================================
-# FIGURA 22 — PERFIL DAS TRAJETORIAS PRIORIZADAS
-# ============================================================
-
-def figura_22_perfil_priorizadas(base):
-
-    df = (
-
-        base
-
-        .filter(
-
-            pl.col("QT_PERMANENCIA") > 0
-
-        )
-
-        .sort(KEYS)
-
-        .to_pandas()
-
-    )
-
-    capacidade = 0.05
-
-    k = int(
-
-        np.ceil(
-
-            capacidade * len(df)
-
-        )
-
-    )
-
-    criterios = {
-
-        "tada":
-            "tada_catboost",
-
-        "risco":
-            "risco_catboost",
-
-        "contagem":
-            "desistentes_catboost",
-
-    }
-
-    grupos = {
-
-        "universo":
-
-            df,
-
-    }
-
-    for criterio, coluna in criterios.items():
-
-        ordem = np.argsort(
-
-            -df[coluna].to_numpy(),
-
-            kind="stable",
-
-        )
-
-        grupos[criterio] = df.iloc[
-
-            ordem[:k]
-
-        ].copy()
-
-    ordem_porte = [
-
-        "1-10",
-
-        "11-30",
-
-        "31-100",
-
-        "101-300",
-
-        "301+",
-
-    ]
-
-    dimensoes = [
-
-        (
-
-            "porte_coorte",
-
-            ordem_porte,
-
-            "Porte da coorte",
-
-        ),
-
-        (
-
-            "TP_MODALIDADE_ENSINO",
-
-            None,
-
-            "Modalidade de ensino",
-
-        ),
-
-    ]
-
-    fig, axes = plt.subplots(
-
-        1,
-
-        2,
-
-        figsize=(12, 4.8),
-
-        gridspec_kw={"wspace": 0.30},
-
-    )
-
-    registros = []
-
-    for ax, (dimensao, ordem, titulo) in zip(
-
-        axes,
-
-        dimensoes,
-
-    ):
-
-        perfis = []
-
-        for nome, g in grupos.items():
-
-            serie = g[dimensao]
-
-            if dimensao == "TP_MODALIDADE_ENSINO":
-
-                serie = rotular_serie(
-
-                    serie,
-
-                    MODALIDADES,
-
-                )
-
-            valores = (
-
-                serie
-
-                .fillna("Não informado")
-
-                .value_counts(
-
-                    normalize=True
-
-                )
-
-                * 100
-
-            )
-
-            perfis.append(
-
-                valores.rename(nome)
-
-            )
-
-            for categoria, participacao in valores.items():
-
-                registros.append({
-
-                    "criterio":
-
-                        nome,
-
-                    "dimensao":
-
-                        dimensao,
-
-                    "grupo":
-
-                        categoria,
-
-                    "participacao_pct":
-
-                        participacao,
-
-                    "n_trajetorias":
-
-                        len(g),
-
-                })
-
-        perfis = (
-
-            pd.concat(
-
-                perfis,
-
-                axis=1,
-
-            )
-
-            .fillna(0)
-
-        )
-
-        if ordem is not None:
-
-            perfis = perfis.reindex(
-
-                ordem,
-
-                fill_value=0,
-
-            )
-
-        perfis = perfis.T
-
-        esquerda = np.zeros(
-
-            len(perfis)
-
-        )
-
-        paleta = [
-
-            LIGHTTEAL,
-
-            TEAL,
-
-            BLUE,
-
-            AMBER,
-
-            SLATE,
-
-            GRAY,
-
-        ]
-
-        rotulos = [
-
-            "Universo",
-
-            "TADA",
-
-            "Risco",
-
-            "Quantidade",
-
-        ]
-
-        for i, categoria in enumerate(
-
-            perfis.columns
-
-        ):
-
-            v = perfis[categoria].to_numpy()
-
-            ax.barh(
-
-                rotulos,
-
-                v,
-
-                left=esquerda,
-
-                color=paleta[
-
-                    i % len(paleta)
-
-                ],
-
-                height=0.60,
-
-                label=str(categoria),
-
-            )
-
-            esquerda += v
-
-        ax.set_xlim(0, 100)
-
-        ax.set_title(
-
-            titulo,
-
-            loc="left",
-
-        )
-
-        eixo_percentual(ax, "x")
-
-        preparar_eixo(ax, "x")
-
-        ax.legend(
-
-            loc="upper center",
-
-            bbox_to_anchor=(0.5, -0.14),
-
-            ncol=3,
-
-            fontsize=8,
-
-        )
-
-        ax.invert_yaxis()
-
     salvar_tabela(
 
-        pd.DataFrame(registros),
+        df,
 
-        "22_perfil_priorizadas.csv",
+        "10_criterios_ganho_operacional.csv",
 
     )
 
@@ -5232,17 +3560,17 @@ def figura_22_perfil_priorizadas(base):
 
         fig,
 
-        "fig_22_perfil_trajetorias_priorizadas",
+        "fig_10_criterios_priorizacao",
 
-        "Quem é priorizado pelo sistema?",
+        "Efeito do critério de priorização sobre a utilidade operacional",
 
-        f"CatBoost — capacidade de 5% ({fmt_num(k)} trajetórias)",
+        (
 
-        nota=(
-
-            "Comparação da composição das listas priorizadas "
-
-            "com o universo de trajetórias expostas em 2024."
+            "Retrospectivo de 2024. "
+            "O ganho frente ao baseline compara regras "
+            "com o mesmo critério e a mesma capacidade. "
+            "A capacidade representa trajetórias, "
+            "não o custo efetivo de acompanhamento."
 
         ),
 
@@ -5250,7 +3578,7 @@ def figura_22_perfil_priorizadas(base):
 
 
 # ============================================================
-# 11 — MANIFESTO EDITORIAL
+# 10 — CATALOGO EDITORIAL
 # ============================================================
 
 def gerar_catalogo():
@@ -5261,77 +3589,89 @@ def gerar_catalogo():
 
         "",
 
-        "## Bloco A — Fenômeno educacional",
+        "Todas as figuras estão disponíveis em PDF e PNG.",
 
         "",
 
     ]
 
-    for i, item in enumerate(
+    for i, figura in enumerate(
 
-        FIGURAS_GERADAS,
+        FIGURAS,
 
         start=1,
 
     ):
 
-        if i == 9:
+        if i == 1:
 
-            linhas.extend([
+            linhas.append(
 
-                "",
+                "## A. Fenômeno educacional"
 
-                "## Bloco B — Desempenho preditivo",
+            )
 
-                "",
+        elif i == 5:
 
-            ])
+            linhas.append(
 
-        if i == 15:
+                "## B. Desempenho preditivo"
 
-            linhas.extend([
+            )
 
-                "",
+        elif i == 8:
 
-                "## Bloco C — Aplicabilidade e limitações",
+            linhas.append(
 
-                "",
+                "## C. Aplicabilidade e limitações"
 
-            ])
+            )
 
-        linhas.append(
+        linhas.extend([
 
-            f"{i:02d}. **{item['titulo']}**"
+            "",
 
-            f" — `{item['id']}`"
+            f"### {i:02d}. {figura['titulo']}",
 
-        )
+            "",
+
+            f"Arquivo: `{figura['id']}`",
+
+            "",
+
+            figura["nota"],
+
+            "",
+
+        ])
 
     linhas.extend([
 
-        "",
-
-        "## Recomendação editorial",
+        "## Seleção sugerida para os slides",
 
         "",
 
-        "Slides: figuras 02, 09, 14, 20 ou 21, 15 ou 17.",
+        "- Figura 02: dinâmica da desistência.",
+
+        "- Figura 04: heterogeneidade educacional.",
+
+        "- Figura 05: comparação dos modelos.",
+
+        "- Figura 08: limitações e equidade.",
+
+        "- Figura 10: utilidade operacional.",
 
         "",
 
-        "Relatório: figuras 01, 02, 03, 09, 10, "
+        "As demais figuras são destinadas principalmente "
 
-        "13, 15, 19, 20 e 22, conforme espaço.",
-
-        "",
-
-        "As demais figuras podem ser utilizadas em apêndices.",
+        "ao relatório e à discussão técnica.",
 
         "",
 
-        "Os resultados educacionais são descritivos e limitados "
+        "Fonte: elaboração própria com base nos Indicadores "
 
-        "ao universo de coortes disponíveis.",
+        "de Trajetória da Educação Superior/INEP.",
 
     ])
 
@@ -5351,17 +3691,18 @@ def gerar_catalogo():
 
 
 # ============================================================
-# 12 — MAIN
+# 11 — MAIN
 # ============================================================
 
 def main():
 
-    global OUT_DIR, TAB_DIR
+    global OUT_DIR
+    global FIG_DIR
+    global TAB_DIR
 
     inicio = time.perf_counter()
 
-    FIGURAS_GERADAS.clear()
-
+    FIGURAS.clear()
     AVISOS.clear()
 
     gold = localizar_gold()
@@ -5384,29 +3725,29 @@ def main():
 
     ).resolve()
 
-    TAB_DIR = (
+    FIG_DIR = OUT_DIR / "figuras"
 
-        OUT_DIR
+    TAB_DIR = OUT_DIR / "tabelas_figuras"
 
-        / "tabelas_figuras"
+    for pasta in [
 
-    )
+        OUT_DIR,
 
-    OUT_DIR.mkdir(
+        FIG_DIR / "pdf",
 
-        parents=True,
+        FIG_DIR / "png",
 
-        exist_ok=True,
+        TAB_DIR,
 
-    )
+    ]:
 
-    TAB_DIR.mkdir(
+        pasta.mkdir(
 
-        parents=True,
+            parents=True,
 
-        exist_ok=True,
+            exist_ok=True,
 
-    )
+        )
 
     configurar_logging()
 
@@ -5414,50 +3755,50 @@ def main():
 
     try:
 
-        logger.info("=" * 90)
+        logger.info("=" * 80)
 
         logger.info(
-
             "31 — FIGURAS DOS RESULTADOS FINAIS"
-
         )
 
-        logger.info("=" * 90)
-
         logger.info(
-
             "Versao: %s",
-
             VERSAO,
-
         )
 
         logger.info(
-
             "Gold: %s",
-
             gold,
-
         )
 
         logger.info(
-
             "Consolidado: %s",
-
             consolidado,
-
         )
 
         logger.info(
-
             "Saida: %s",
-
             OUT_DIR,
+        )
+
+        logger.info("=" * 80)
+
+        salvar_json(
+
+            {
+
+                "status": "EM_PROCESSAMENTO",
+
+                "versao": VERSAO,
+
+            },
+
+            OUT_DIR / "31_resumo_figuras.json",
 
         )
 
         # ----------------------------------------------------
-        # ETAPA 1 — CONTRATO
+        # Contratos
         # ----------------------------------------------------
 
         resumo = auditar_consolidado(
@@ -5467,7 +3808,7 @@ def main():
         )
 
         # ----------------------------------------------------
-        # ETAPA 2 — CARREGAMENTO
+        # Bases
         # ----------------------------------------------------
 
         estados, pares = carregar_gold(
@@ -5516,14 +3857,6 @@ def main():
 
         )
 
-        calibracao = ler_csv(
-
-            consolidado,
-
-            "11_calibracao_risco.csv",
-
-        )
-
         operacao = ler_csv(
 
             consolidado,
@@ -5532,281 +3865,187 @@ def main():
 
         )
 
-        ablacao = ler_csv(
-
-            consolidado,
-
-            "16_ablacao_configuracoes_fixas.csv",
-
-        )
+        # ----------------------------------------------------
+        # Verificacoes
+        # ----------------------------------------------------
 
         exigir(
-
             len(ranking) == 7,
-
-            "Ranking incompleto.",
-
+            "Ranking temporal incompleto.",
         )
 
         exigir(
-
             len(retro) == 7,
-
             "Retrospectivo incompleto.",
-
         )
 
         exigir(
-
             len(temporal) == 35,
-
             "Serie temporal incompleta.",
-
         )
 
         exigir(
-
             len(operacao) == 84,
-
             "Cenarios operacionais incompletos.",
+        )
+
+        exigir(
+
+            set(ranking["modelo"]) == set(MODELOS),
+
+            "Modelos divergentes no ranking.",
+
+        )
+
+        exigir(
+
+            set(retro["modelo"]) == set(MODELOS),
+
+            "Modelos divergentes no retrospectivo.",
+
+        )
+
+        exigir(
+
+            not temporal.duplicated([
+
+                "modelo",
+
+                "ano_alvo",
+
+            ]).any(),
+
+            "Duplicatas nas metricas temporais.",
+
+        )
+
+        exigir(
+
+            not operacao.duplicated([
+
+                "modelo",
+
+                "criterio",
+
+                "fracao_capacidade",
+
+            ]).any(),
+
+            "Duplicatas nos cenarios operacionais.",
 
         )
 
         # ----------------------------------------------------
-        # BLOCO A
+        # Bloco A
         # ----------------------------------------------------
 
-        logger.info("=" * 90)
+        logger.info("=" * 70)
 
         logger.info(
-
             "BLOCO A — FENOMENO EDUCACIONAL"
-
         )
 
-        logger.info("=" * 90)
+        figura_01(pares)
 
-        figura_01_evolucao_anual(
+        figura_02(pares)
 
-            pares
+        figura_03(estados)
 
-        )
-
-        figura_02_idade_coorte(
-
-            pares
-
-        )
-
-        figura_03_estados_acumulados(
-
-            estados
-
-        )
-
-        figura_desistencia_grupos(
-
-            pares,
-
-            "CO_REGIAO",
-
-            REGIOES,
-
-            "fig_04_desistencia_regiao",
-
-            "Desistência por grande região",
-
-        )
-
-        figura_desistencia_grupos(
-
-            pares,
-
-            "TP_MODALIDADE_ENSINO",
-
-            MODALIDADES,
-
-            "fig_05_desistencia_modalidade",
-
-            "Desistência por modalidade de ensino",
-
-        )
-
-        figura_desistencia_grupos(
-
-            pares,
-
-            "TP_CATEGORIA_ADMINISTRATIVA",
-
-            CATEGORIAS_ADMINISTRATIVAS,
-
-            "fig_06_desistencia_categoria",
-
-            "Desistência por categoria administrativa",
-
-        )
-
-        figura_desistencia_grupos(
-
-            pares,
-
-            "CO_CINE_AREA_GERAL",
-
-            AREAS_CINE,
-
-            "fig_07_desistencia_area_cine",
-
-            "Desistência por área de formação",
-
-        )
-
-        figura_08_heterogeneidade(
-
-            pares
-
-        )
-
-        del estados
-
-        del pares
-
-        gc.collect()
+        figura_04(pares)
 
         # ----------------------------------------------------
-        # BLOCO B
+        # Bloco B
         # ----------------------------------------------------
 
-        logger.info("=" * 90)
+        logger.info("=" * 70)
 
         logger.info(
-
             "BLOCO B — DESEMPENHO PREDITIVO"
-
         )
 
-        logger.info("=" * 90)
-
-        figura_09_comparacao(
-
+        figura_05(
             ranking,
-
             retro,
-
         )
 
-        figura_10_estabilidade(
-
-            temporal
-
+        figura_06(
+            temporal,
         )
 
-        figura_11_ablacao(
-
-            ablacao
-
-        )
-
-        figura_12_observado_previsto(
-
-            base
-
-        )
-
-        figura_13_calibracao(
-
-            calibracao
-
-        )
-
-        figura_14_contagens(
-
-            retro
-
+        figura_07(
+            retro,
         )
 
         # ----------------------------------------------------
-        # BLOCO C
+        # Bloco C
         # ----------------------------------------------------
 
-        logger.info("=" * 90)
+        logger.info("=" * 70)
 
         logger.info(
-
             "BLOCO C — APLICABILIDADE E LIMITACOES"
-
         )
 
-        logger.info("=" * 90)
-
-        figura_15_erros_regiao(
-
-            equidade
-
+        figura_08(
+            equidade,
         )
 
-        figura_16_erros_institucionais(
-
-            equidade
-
+        figura_09(
+            base,
+            operacao,
         )
 
-        figura_17_erros_idade_porte(
-
-            equidade
-
-        )
-
-        figura_18_distribuicao_erros(
-
-            base
-
-        )
-
-        figura_19_curvas_abrangencia(
-
-            base
-
-        )
-
-        figura_20_criterios(
-
-            operacao
-
-        )
-
-        figura_21_ganho_operacional(
-
-            operacao
-
-        )
-
-        figura_22_perfil_priorizadas(
-
-            base
-
+        figura_10(
+            operacao,
         )
 
         # ----------------------------------------------------
-        # MANIFESTO
+        # Manifesto
         # ----------------------------------------------------
 
         exigir(
 
-            len(FIGURAS_GERADAS) == 22,
+            len(FIGURAS) == 10,
 
             "Quantidade de figuras incorreta.",
 
         )
 
-        gerar_catalogo()
+        arquivos = [
 
-        n_arquivos = sum(
+            OUT_DIR / caminho
 
-            len(f["arquivos"])
+            for figura in FIGURAS
 
-            for f in FIGURAS_GERADAS
+            for caminho in figura["arquivos"]
+
+        ]
+
+        exigir(
+
+            len(arquivos) == 20,
+
+            "Quantidade de arquivos graficos incorreta.",
 
         )
+
+        exigir(
+
+            all(
+
+                p.is_file()
+
+                and p.stat().st_size > 0
+
+                for p in arquivos
+
+            ),
+
+            "Arquivo grafico ausente ou vazio.",
+
+        )
+
+        gerar_catalogo()
 
         resultado = {
 
@@ -5814,55 +4053,33 @@ def main():
 
             "versao": VERSAO,
 
-            "n_figuras": len(
+            "n_figuras": 10,
 
-                FIGURAS_GERADAS
+            "n_arquivos_graficos": 20,
 
-            ),
-
-            "n_arquivos": n_arquivos,
+            "formatos": [
+                "pdf",
+                "png",
+            ],
 
             "dpi_png": DPI,
 
             "n_novos_treinamentos": 0,
 
             "modelo_principal":
-
                 MODELO_PRINCIPAL,
 
             "ano_retrospectivo":
-
                 ANO_RETROSPECTIVO,
 
-            "figuras":
+            "figuras": FIGURAS,
 
-                FIGURAS_GERADAS,
+            "avisos": AVISOS,
 
-            "avisos":
-
-                AVISOS,
-
-            "tempo_total_segundos":
+            "tempo_total_segundos": (
 
                 time.perf_counter()
-
-                - inicio,
-
-            "nota_metodologica": (
-
-                "As figuras educacionais descrevem "
-
-                "o universo de coortes presentes na Gold. "
-
-                "As taxas agregadas usam denominadores "
-
-                "explicitamente definidos. "
-
-                "As comparacoes preditivas e operacionais "
-
-                "derivam dos resultados auditados pelo 30. "
-
-                "Nao houve reestimacao dos modelos."
+                - inicio
 
             ),
 
@@ -5876,36 +4093,25 @@ def main():
 
         )
 
-        logger.info("=" * 90)
+        logger.info("=" * 80)
 
         logger.info(
-
             "31 — FIGURAS CONCLUIDAS"
-
         )
 
-        logger.info("=" * 90)
+        logger.info("=" * 80)
+
+        logger.info("Figuras distintas: 10")
+
+        logger.info("Arquivos PDF: 10")
+
+        logger.info("Arquivos PNG: 10")
+
+        logger.info("Novos treinamentos: 0")
 
         logger.info(
-
-            "Figuras: %d",
-
-            len(FIGURAS_GERADAS),
-
-        )
-
-        logger.info(
-
-            "Arquivos graficos: %d",
-
-            n_arquivos,
-
-        )
-
-        logger.info(
-
-            "Novos treinamentos: 0"
-
+            "Avisos: %d",
+            len(AVISOS),
         )
 
         logger.info(
@@ -5913,24 +4119,41 @@ def main():
             "Tempo total: %.2fs",
 
             time.perf_counter()
-
             - inicio,
 
         )
 
         logger.info(
-
             "Resultados: %s",
-
             OUT_DIR,
-
         )
 
     except Exception as erro:
 
-        logger.exception(
+        logger.exception("ERRO FATAL")
 
-            "ERRO FATAL"
+        salvar_json(
+
+            {
+
+                "status": "ERRO",
+
+                "versao": VERSAO,
+
+                "erro": str(erro),
+
+                "traceback":
+                    traceback.format_exc(),
+
+                "figuras_geradas":
+                    FIGURAS,
+
+                "avisos":
+                    AVISOS,
+
+            },
+
+            OUT_DIR / "31_ultimo_erro.json",
 
         )
 
@@ -5944,17 +4167,9 @@ def main():
 
                 "erro": str(erro),
 
-                "traceback":
-
-                    traceback.format_exc(),
-
-                "figuras_geradas":
-
-                    FIGURAS_GERADAS,
-
             },
 
-            OUT_DIR / "31_ultimo_erro.json",
+            OUT_DIR / "31_resumo_figuras.json",
 
         )
 
