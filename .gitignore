@@ -26,3 +26,5 @@ backup_antes_da_organizacao/
 
 # Local model predictions
 reports/local_predictions/
+
+/reports/modelo_hibrido_risco_corrigido/
