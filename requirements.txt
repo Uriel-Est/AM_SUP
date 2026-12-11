@@ -1,7 +1,39 @@
-pandas==2.3.2
-numpy==2.3.2
-scikit-learn==1.9.1
-pyarrow==26.0.0
-openpyxl==3.1.5
-jupyter==1.1.1
-ipykernel==6.29.5
+from importlib.metadata import version
+from pathlib import Path
+
+pacotes = [
+    "numpy",
+    "pandas",
+    "polars",
+    "scipy",
+    "scikit-learn",
+    "catboost",
+    "xgboost",
+    "pyarrow",
+    "openpyxl",
+    "matplotlib",
+    "joblib",
+    "psutil",
+    "requests",
+    "urllib3",
+    "jupyter",
+    "ipykernel",
+]
+
+conteudo = "\n".join(
+    f"{p}=={version(p)}" for p in pacotes
+) + "\n"
+
+repo = (
+    Path.home()
+    / "Documents"
+    / "UFPB Estatística"
+    / "AM Supervisionada"
+    / "AM_SUP"
+)
+
+(repo / "requirements.txt").write_text(
+    conteudo, encoding="utf-8"
+)
+
+print(conteudo)

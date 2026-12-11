@@ -1,391 +1,276 @@
-﻿# Predição longitudinal da desistência no ensino superior
+﻿
+# Observatório de Trajetórias Acadêmicas (OTA)
 
-Projeto aplicado de Aprendizagem de Máquina Supervisionada — UFPB/CCSA, 2026.2.
+Projeto aplicado de Aprendizagem de Máquina Supervisionada  
+Universidade Federal da Paraíba — CCSA — 2026.2
 
 ## Equipe C
 
 - Vivian Germano da Silva
-- Uriel Holanda
+- Uriel Brasileiro Holanda
 
-## 1. Sobre o projeto
+## Produto
 
-O projeto investiga a capacidade de prever a Taxa de Desistência Anual (TADA) dos cursos de graduação brasileiros, utilizando os Indicadores de Trajetória da Educação Superior disponibilizados pelo Inep.
+[Acessar o Observatório](https://uriel-est.github.io/AM_SUP/)
 
-A proposta consiste em desenvolver uma ferramenta de apoio às coordenações de cursos, permitindo a priorização de trajetórias acadêmicas que demandem investigação adicional.
+O Observatório de Trajetórias Acadêmicas é uma ferramenta de
+apoio ao planejamento da permanência estudantil no ensino
+superior brasileiro.
 
-O sistema não realiza decisões individuais sobre estudantes nem estima efeitos causais de intervenções.
+O produto estima a desistência anual por instituição, curso
+e coorte de ingresso, permitindo comparar trajetórias,
+explorar cenários de capacidade operacional e estabelecer
+prioridades de acompanhamento.
 
-## 2. Situação atual
+Não realiza classificações individuais de estudantes nem
+estima relações causais ou efeitos de intervenções.
 
-Entrega 6 — Pacote da Avaliação 2.
+## Dados
 
-Atualização: 26 de novembro de 2026.
+Fonte: Indicadores de Trajetória da Educação Superior — Inep.
 
-Etapas concluídas:
+A aquisição e organização inicial das bases aproveitaram
+a infraestrutura de dados do LEAP.
 
-- [x] Coleta e padronização dos dados
-- [x] Auditoria longitudinal
-- [x] Reformulação do problema preditivo
-- [x] Engenharia temporal de variáveis
-- [x] Baselines históricos
-- [x] Modelos lineares regularizados
-- [x] Regressão binomial regularizada
-- [x] Modelos híbridos de risco
-- [x] Árvore de decisão
-- [x] CatBoost
-- [x] Diagnóstico de erros e equidade
-- [x] Cenários de capacidade operacional
-- [x] Figuras do relatório preliminar
-- [ ] Refinamento dos modelos híbridos
-- [ ] LightGBM
-- [ ] Ablação consolidada
-- [ ] Auditoria final
-- [ ] Implementação do MVP
-
-## 3. Fonte dos dados
-
-Instituto Nacional de Estudos e Pesquisas Educacionais Anísio Teixeira (Inep).
-
-[Indicadores de Trajetória da Educação Superior](https://www.gov.br/inep/pt-br/acesso-a-informacao/dados-abertos/indicadores-educacionais/indicadores-de-trajetoria-da-educacao-superior).
-
-Os arquivos originais e as bases processadas de grande dimensão não são distribuídos pelo repositório.
-
-## 4. Cobertura da base longitudinal
-
-| Indicador | Quantidade |
+| Característica | Quantidade |
 |---|---:|
-| Coortes de ingresso | 2010–2020 |
+| Coortes | 2010–2020 |
 | Último ano observado | 2024 |
-| Registros Silver | 2.731.155 |
+| Registros longitudinais | 2.731.155 |
 | Trajetórias distintas | 323.297 |
-| Pares consecutivos | 2.407.858 |
-| Pares com exposição positiva | 1.909.740 |
+| Pares anuais consecutivos | 2.407.858 |
+| Pares expostos | 1.909.740 |
 | Zeros estruturais | 498.118 |
-| Variáveis autorizadas | 166 |
-| Variáveis numéricas | 154 |
-| Variáveis categóricas | 12 |
 
-A unidade de análise corresponde à combinação de instituição, curso, coorte de ingresso e ano de referência.
+As bases completas não são distribuídas pelo repositório.
+As instruções de aquisição encontram-se em `data/README.md`.
 
-Chaves:
+## Formulação
 
-- `CO_IES`
-- `CO_CURSO`
-- `NU_ANO_INGRESSO`
-- `ANO_ORIGEM`
+A unidade de análise corresponde à combinação de instituição,
+curso, coorte de ingresso e ano de referência.
 
-## 5. Formulação estatística
-
-O objetivo é prever a TADA do ano subsequente utilizando informações disponíveis até o ano de origem.
-
-A exposição é definida por:
-
-$$
-E_{i,t}=100\frac{P_{i,t}}{N_i}
-$$
-
-O risco condicional de desistência corresponde a:
+O modelo estima o risco condicional de desistência entre
+os estudantes ainda permanentes:
 
 $$
 q_{i,t+1}=\frac{D_{i,t+1}}{P_{i,t}}
 $$
 
-A TADA reconstruída é dada por:
+A previsão da desistência anual é reconstruída considerando
+a exposição da trajetória:
 
 $$
-\widetilde{Y}_{i,t+1}=E_{i,t}q_{i,t+1}
+\widehat{\mathrm{TADA}}_{i,t+1}
+=100\frac{P_{i,t}}{N_i}\widehat q_{i,t+1}
 $$
 
-Em que:
+A quantidade esperada de desistentes corresponde a:
 
-- N representa a quantidade inicial de ingressantes;
-- P representa a população permanente no ano de origem;
-- D representa as novas desistências no ano subsequente.
+$$
+\widehat D_{i,t+1}=P_{i,t}\widehat q_{i,t+1}
+$$
 
-As previsões dos modelos recentes respeitam a população exposta e os zeros estruturais.
+Trajetórias sem estudantes permanentes recebem previsão
+determinística de zero novas desistências.
 
-A avaliação utiliza a TADA publicada pelo Inep.
+## Modelo selecionado
 
-## 6. Engenharia de variáveis
+CatBoost Regressor — especificação M7.
 
-As variáveis incluem indicadores contemporâneos, atributos institucionais, características acadêmicas, defasagens, tendências e históricos suavizados.
+- 163 variáveis explicativas;
+- 250 iterações;
+- profundidade 7;
+- learning rate de 0,08;
+- regularização L2 das folhas igual a 10;
+- semente 42;
+- ajuste sobre trajetórias com exposição positiva;
+- perda quadrática aplicada ao risco condicional.
 
-| Especificação | Variáveis | Informação |
-|---|---:|---|
-| M0 | 11 | Atributos iniciais |
-| M1 | 16 | Exposição e idade da coorte |
-| M2 | 25 | Contagens, taxas e risco corrente |
-| M3 | 81 | Defasagens e dinâmica temporal |
-| M4 | 83 | Atributos territoriais e CINE detalhado |
-| M5 | 84 | Identificação institucional |
-| M6 | 85 | Identificação do curso |
-| M7 | 163 | M4 e históricos agregados |
-| M8 | 165 | M6 e históricos agregados |
-| M9 | 166 | Especificação completa |
+A seleção foi realizada mediante validação temporal
+expansiva, com anos-alvo de 2020 a 2023.
 
-Os históricos são construídos utilizando informações observadas até o ano de origem da previsão.
+O ano de 2024 constitui avaliação retrospectiva complementar,
+não um teste externo independente.
 
-## 7. Validação temporal
+## Resultados
 
-A avaliação utiliza partições temporais expansivas.
-
-| Ano-alvo | Treino total | Treino exposto | Avaliação |
-|---|---:|---:|---:|
-| 2020 | 1.220.977 | 1.052.670 | 262.526 |
-| 2021 | 1.483.503 | 1.254.296 | 271.408 |
-| 2022 | 1.754.911 | 1.462.469 | 244.577 |
-| 2023 | 1.999.488 | 1.642.975 | 217.882 |
-| 2024 | 2.217.370 | 1.792.698 | 190.488 |
-
-A seleção de hiperparâmetros utiliza as validações de 2020 a 2023.
-
-O ano de 2024 constitui uma avaliação retrospectiva, não um teste externo independente, pois seus resultados já foram explorados ao longo do desenvolvimento.
-
-## 8. Modelos avaliados
-
-### Experimentos iniciais
-
-- Persistência
-- Lasso
-- Hurdle
-- Random Forest
-- XGBoost
-
-### Experimentos longitudinais
-
-- Baselines históricos suavizados
-- Ridge
-- Lasso regularizado
-- ElasticNet
-- Regressão binomial regularizada
-- Modelo híbrido com offset histórico
-- Árvore de decisão
-- CatBoost
-
-O histórico dos experimentos iniciais é preservado no repositório.
-
-## 9. Resultados das validações temporais
-
-Médias das quatro avaliações anuais, de 2020 a 2023.
+### Validação temporal — 2020 a 2023
 
 | Modelo | MAE | RMSE | R² |
 |---|---:|---:|---:|
-| Baseline histórico | 3,564264 | 7,656723 | 0,307926 |
-| Ridge M7 | 3,638464 | 7,418202 | 0,349113 |
-| Binomial M7 | 3,589993 | 7,439246 | 0,346910 |
-| Híbrido H4 (preliminar) | 3,529856 | 7,363797 | 0,359081 |
-| Árvore M7 | 3,576397 | 7,501734 | 0,334685 |
-| CatBoost M7 | 3,506535 | 7,304137 | 0,369289 |
+| Baseline histórico | 3,564 | 7,657 | 0,308 |
+| CatBoost M7 | 3,507 | 7,304 | 0,369 |
 
-O CatBoost apresenta o menor MAE médio entre os candidatos avaliados na base completa até esta etapa.
+### Retrospectiva — 2024
 
-O ganho frente ao baseline histórico corresponde a aproximadamente 1,62% no MAE médio.
+| Modelo | MAE | RMSE | R² |
+|---|---:|---:|---:|
+| Baseline histórico | 1,935 | 4,799 | 0,272 |
+| CatBoost M7 | 1,979 | 4,628 | 0,323 |
 
-## 10. Avaliação retrospectiva de 2024
+MAE e RMSE expressos em pontos percentuais.
 
-Amostra comum: 190.488 observações.
+Foram observadas 486.989 desistências em 2024.
+O CatBoost estimou aproximadamente 425.467,
+representando subestimação agregada de 12,63%.
 
-| Modelo | MAE | RMSE | R² | Viés agregado |
-|---|---:|---:|---:|---:|
-| Baseline histórico | 1,935115 | 4,799384 | 0,271517 | -33,12% |
-| Ridge M7 | 2,143430 | 4,750548 | 0,286267 | — |
-| Binomial M7 | 1,976775 | 4,705123 | 0,299851 | -19,78% |
-| Híbrido H4 (preliminar) | 1,951596 | 4,621455 | 0,324530 | -16,29% |
-| Híbrido H5 (preliminar) | 1,930224 | 4,651296 | 0,315779 | -18,41% |
-| Árvore M7 | 1,972975 | 4,763520 | 0,282363 | -5,43% |
-| CatBoost M7 | 1,978691 | 4,627684 | 0,322708 | -12,63% |
+### Utilidade operacional
 
-MAE e RMSE são expressos em pontos percentuais.
+Com capacidade ilustrativa de acompanhamento de 5%
+das trajetórias elegíveis e priorização por quantidade
+esperada de desistentes:
 
-O viés agregado corresponde à diferença percentual entre as quantidades previstas e observadas de desistentes.
+| Indicador | Resultado |
+|---|---:|
+| Trajetórias priorizadas | 5.853 |
+| Desistências abrangidas pelo baseline | 253.435 |
+| Desistências abrangidas pelo CatBoost | 259.568 |
+| Ganho de abrangência | 6.133 |
+| Abrangência do CatBoost | 53,30% |
 
-As métricas do Ridge foram recuperadas da execução do script 24. Sua previsão ainda requer revalidação no consolidado do script 27, devido a uma incompatibilidade no nome da coluna.
+Esses resultados representam desistências observadas
+nas trajetórias selecionadas retrospectivamente,
+não desistências evitadas.
 
-Os resultados dos híbridos permanecem preliminares.
+## Estrutura do repositório
 
-## 11. Calibração agregada
+    AM_SUP/
+    ├── code/             Scripts Python
+    ├── notebooks/        Auditorias e experimentos
+    ├── app/              Código-fonte da interface
+    ├── docs/             Aplicação publicada
+    ├── reports/          Resultados e auditorias versionados
+    ├── data/             Instruções de aquisição
+    ├── requirements.txt
+    └── README.md
 
-Em 2024, foram observadas 486.989 desistências.
+O diretório `code/` corresponde à pasta de código-fonte
+(src) do projeto.
 
-| Modelo | Desistentes previstos | Subestimação |
-|---|---:|---:|
-| Baseline | 325.688 | 33,12% |
-| Binomial | 390.681 | 19,78% |
-| Híbrido H5 | 397.312 | 18,41% |
-| Híbrido H4 | 407.654 | 16,29% |
-| CatBoost | 425.467 | 12,63% |
-| Árvore | 460.531 | 5,43% |
+## Ambiente computacional
 
-As contagens previstas representam valores esperados, arredondados nesta tabela.
+Criar um ambiente Python isolado e instalar as
+dependências registradas em `requirements.txt`.
 
-## 12. Capacidade operacional
+    python -m venv .venv
 
-Foram simulados cenários de priorização de trajetórias com exposição positiva, ordenadas pela TADA futura prevista.
+No Windows:
 
-| Capacidade | Trajetórias | Baseline | Árvore | CatBoost |
-|---|---:|---:|---:|---:|
-| 1% | 1.171 | 12.062 | 55.471 | 21.808 |
-| 5% | 5.853 | 59.627 | 106.357 | 53.719 |
-| 10% | 11.705 | 103.151 | 155.043 | 102.625 |
+    .venv\Scripts\activate
+    python -m pip install -r requirements.txt
 
-Os valores representam desistentes observados nas trajetórias retrospectivamente selecionadas.
+As versões registradas devem corresponder ao ambiente
+utilizado nos experimentos.
 
-Não representam desistências evitadas.
+## Reprodução do pipeline
 
-As capacidades são ilustrativas e não correspondem a compromissos institucionais documentados.
+Obter os dados públicos do Inep conforme as instruções
+em `data/README.md`.
 
-## 13. Erros e equidade
+Os scripts utilizam diretórios locais de dados e resultados.
+Conferir as variáveis de configuração no início de cada
+arquivo antes da execução.
 
-Os diagnósticos incluem:
-
-- Região e unidade da Federação
-- Modalidade de ensino
-- Categoria administrativa
-- Organização acadêmica
-- Grau acadêmico
-- Área de formação
-- Idade da coorte
-- Porte da coorte
-- Faixas da TADA observada e prevista
-- Observações com erros extremos
-
-O CatBoost apresentou 1.918 erros absolutos de pelo menos 20 pontos percentuais, contra 2.248 do baseline.
-
-As diferenças de desempenho entre grupos são interpretadas descritivamente, sem atribuição causal de discriminação.
-
-## 14. Auditoria e prevenção de vazamento
-
-- Separação física das preditoras e dos alvos.
-- Lista explícita de variáveis autorizadas.
-- Construção temporal dos históricos.
-- Testes de invariância por truncamento e perturbação.
-- Pré-processamento ajustado nas partições de treinamento.
-- Seleção de hiperparâmetros anterior à avaliação retrospectiva.
-- Verificação de unicidade das chaves.
-- Auditoria das restrições de exposição.
-
-Os testes realizados não identificaram uso dos alvos da avaliação no treinamento.
-
-Entretanto, o preenchimento do offset histórico em 25.714 observações antigas de treinamento do modelo híbrido pode incorporar informações posteriores à origem dessas observações. A correção está prevista para a etapa final.
-
-A disponibilidade histórica dos arquivos do Inep, considerando possíveis revisões posteriores, também permanece como limitação.
-
-## 15. Organização do pipeline
-
-As etapas anteriores são preservadas, mantendo-se a numeração dos scripts.
+A ordem principal é:
 
 | Etapa | Scripts |
 |---|---|
-| Coleta e processamento | 01–02 |
-| Auditorias iniciais | 03–07 |
-| Auditoria longitudinal | 08 |
+| Aquisição e padronização | 01 e 02 |
+| Auditorias | 03–08 |
 | Engenharia longitudinal | 09 |
-| Experimentos iniciais | 10–22 |
-| Baselines longitudinais | 23 |
+| Baselines históricos | 23 |
 | Modelos lineares regularizados | 24 |
 | Regressão binomial | 25 |
-| Modelo híbrido | 26 |
-| Árvore de decisão e CatBoost | 27 |
-| Figuras do relatório parcial | 31 |
+| Modelo híbrido corrigido | 26b |
+| Árvore e CatBoost | 27 |
+| Consolidação e auditoria final | 30 |
+| Figuras finais | 31 |
+| Previsões e explicabilidade | 32 |
+| Construção do produto | 33 |
 
-As etapas 28–30 estão reservadas para experimentos complementares, ablação e avaliação consolidada.
+Os demais scripts preservam etapas exploratórias e
+experimentos anteriores do desenvolvimento.
 
-## 16. Estrutura de dados e resultados
+O script 26 foi substituído metodologicamente pelo 26b,
+que corrige o tratamento do offset histórico.
 
-```text
-data/
-├── bronze/
-├── silver/
-└── gold/
-    └── fluxo_educacao_superior/
-        └── modelagem_longitudinal/
-            ├── features_longitudinais.parquet
-            ├── alvos_longitudinais.parquet
-            └── 09_auditoria_vazamento.json
+A reprodução integral exige espaço de armazenamento,
+memória e tempo computacional compatíveis com o volume
+das bases.
 
-reports/
-├── audit/
-├── baselines_longitudinais/
-├── modelos_lineares_regularizados_v2/
-├── modelo_binomial_regularizado/
-├── modelo_hibrido_risco/
-├── modelos_arvores/
-└── entrega_06/
-    └── figuras/
-```
+## Executar o Observatório localmente
 
-Essa estrutura representa os diretórios locais produzidos pelos scripts, não necessariamente arquivos versionados no GitHub.
+Na raiz do repositório:
 
-## 17. Ambiente computacional
+    python -m http.server 8000 --bind 127.0.0.1 --directory docs
 
-Versões registradas no experimento 27:
+Acessar:
 
-| Biblioteca | Versão |
-|---|---|
-| NumPy | 2.3.2 |
-| Pandas | 2.3.1 |
-| Polars | 1.35.1 |
-| SciPy | 1.16.1 |
-| Scikit-learn | 1.7.2 |
-| CatBoost | 1.2.10 |
+http://localhost:8000
 
-Dependências adicionais utilizadas pelo projeto incluem Matplotlib, Joblib, XGBoost e Psutil.
+A aplicação utiliza HTML, CSS, JavaScript e resultados
+previamente calculados. Não é necessário treinar o
+modelo para consultar a versão publicada.
 
-Instalação das principais dependências:
+## Funcionalidades
 
-```bash
-python -m pip install numpy==2.3.2 pandas==2.3.1 polars==1.35.1 scipy==1.16.1 scikit-learn==1.7.2 catboost==1.2.10 matplotlib joblib xgboost psutil
-```
+- Retrospectiva de 2024;
+- Previsões para 2025, com informações até 2024;
+- Panorama das trajetórias acadêmicas;
+- Avaliação de desempenho;
+- Comparações nacionais por formação CINE ou nome do curso;
+- Agregação institucional e territorial;
+- Filtros por curso, instituição e coorte;
+- Cenários de priorização por capacidade;
+- Explicações locais por SHAP;
+- Exportação de resultados.
 
-## 18. Como reproduzir
+A capacidade operacional modifica a seleção de
+trajetórias, sem alterar as previsões do modelo.
 
-1. Obter os arquivos públicos do Inep.
-2. Executar as etapas Bronze e Silver.
-3. Executar as auditorias e a engenharia longitudinal.
-4. Executar os scripts 23 a 27, respeitando as dependências.
-5. Gerar as figuras com o script 31.
+## Limitações
 
-Os scripts utilizam caminhos locais configuráveis e dependem da disponibilidade das bases de entrada.
+- Cobertura restrita às coortes de 2010–2020;
+- Ausência de avaliação dos desfechos de 2025;
+- Avaliação retrospectiva de 2024 previamente explorada;
+- Subestimação agregada das desistências;
+- Heterogeneidade dos erros entre grupos;
+- Instabilidade das taxas em pequenas coortes;
+- Extrapolação para idades fora do suporte histórico;
+- Ausência de intervalos de previsão por trajetória;
+- Ausência de validação institucional final;
+- Ausência de identificação causal.
 
-O script 27 utiliza semente 42, seis threads no CatBoost e 200 mil observações de treinamento por ajuste durante o tuning.
+As explicações SHAP descrevem contribuições para
+as previsões, não efeitos causais das variáveis.
 
-Foram realizados 74 treinamentos, com duração total aproximada de 44 minutos no ambiente utilizado.
+A utilização do produto exige avaliação contextual
+e supervisão humana.
 
-Os experimentos recentes utilizam manifestos de configuração, logs, arquivos de previsão e checkpoints para rastreabilidade.
+## Contribuições
 
-## 19. Produto
+Vivian Germano da Silva: auditoria das bases,
+experimentos iniciais, baselines, documentação
+metodológica e organização do projeto.
 
-O MVP consiste em um painel de monitoramento de trajetórias acadêmicas, com filtros por instituição, curso, coorte, modalidade e período.
+Uriel Brasileiro Holanda: aquisição de dados,
+engenharia longitudinal, modelagem final,
+consolidação, relatórios e desenvolvimento
+do Observatório.
 
-A recomendação preliminar é utilizar o CatBoost como candidato à previsão de taxas, preservando a árvore de decisão como alternativa para triagem operacional.
+O histórico de commits registra as contribuições
+computacionais de ambos os integrantes.
 
-A escolha definitiva considera capacidade, custos, calibração e desempenho por grupo.
+## Transparência sobre inteligência artificial
 
-## 20. Limitações
+O ChatGPT foi utilizado como ferramenta de apoio
+à programação, revisão textual, estruturação
+metodológica e documentação.
 
-- Avaliação retrospectiva, sem teste externo independente.
-- Possíveis revisões históricas dos indicadores.
-- Correção pendente do offset dos modelos híbridos.
-- Incerteza estatística dos ganhos ainda não avaliada.
-- Generalização para cursos inteiramente novos não demonstrada.
-- Subestimação de trajetórias com desistência elevada.
-- Heterogeneidade de desempenho entre grupos.
-- Ausência de estimação causal dos efeitos de intervenções.
-
-## 21. Contribuições
-
-Uriel Holanda é responsável predominantemente pela elaboração dos relatórios e documentação metodológica, participando também do desenvolvimento computacional.
-
-Vivian Germano da Silva participa da implementação, revisão e aprimoramento dos modelos e bases analíticas.
-
-O desenvolvimento ocorre de maneira colaborativa e iterativa, com aprimoramentos sucessivos das implementações realizadas por ambos os integrantes.
-
-## 22. Transparência sobre inteligência artificial
-
-O ChatGPT foi utilizado como apoio à programação, revisão textual, estruturação metodológica, produção das figuras e organização dos diagnósticos.
-
-Os integrantes são responsáveis pela conferência dos resultados e pelas decisões metodológicas e analíticas.
+A equipe responde pela conferência dos resultados,
+decisões metodológicas e conteúdo entregue.
 
 ---
 
-Projeto acadêmico e exploratório — Equipe C, UFPB/CCSA.
+Projeto acadêmico — Equipe C — UFPB/CCSA — 2026.2.
